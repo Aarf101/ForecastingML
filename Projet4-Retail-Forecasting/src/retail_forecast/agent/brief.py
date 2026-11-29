@@ -41,15 +41,6 @@ de qualité, de tendance, de rupture ou de production.
 """
 
 
-def _forecast_key():
-    """Le manifeste lie atomiquement le modèle actif à son lot validé."""
-    from infra.sagemaker.lifecycle import read_active
-    from retail_forecast.ingest.storage import s3_client
-
-    active, _etag = read_active(s3_client())
-    return active["forecast_key"]
-
-
 def _ollama(prompt: str, model: str, base_url: str, timeout: int = 180) -> str:
     """Appelle l'API /api/generate d'Ollama (pas de SDK : une requête HTTP)."""
     output_format = "json"
@@ -129,12 +120,18 @@ def _load_forecast() -> pd.DataFrame:
     """Prévisions : S3 si configuré, sinon copie locale."""
     if SETTINGS.bucket and not SETTINGS.s3_endpoint_url:
         from retail_forecast.ingest.storage import s3_client
+        from infra.sagemaker.lifecycle import read_active
 
         try:
-            body = s3_client().get_object(
-                Bucket=SETTINGS.bucket, Key=_forecast_key()
+            client = s3_client()
+            active, _etag = read_active(client)
+            body = client.get_object(
+                Bucket=SETTINGS.bucket, Key=active["forecast_key"]
             )["Body"].read()
-            return pd.read_parquet(io.BytesIO(body))
+            forecast = pd.read_parquet(io.BytesIO(body))
+            # Le contexte voyage avec les lignes, même si une publication survient ensuite.
+            forecast.attrs["brief_metrics"] = active.get("metrics", {})
+            return forecast
         except Exception as exc:
             raise RuntimeError("prévisions actives AWS indisponibles") from exc
     return pd.read_parquet(ROOT / "data" / "forecast" / "forecast.parquet")
@@ -142,10 +139,8 @@ def _load_forecast() -> pd.DataFrame:
 
 def _load_metrics() -> dict:
     if SETTINGS.bucket and not SETTINGS.s3_endpoint_url:
-        from infra.sagemaker.lifecycle import read_active
-        from retail_forecast.ingest.storage import s3_client
-        active, _etag = read_active(s3_client())
-        return active.get("metrics", {})
+        # Sans instantané lié aux prévisions, aucune métrique cloud n'est attribuable.
+        return {}
     path = ROOT / "reports" / "local_baseline.json"
     return json.loads(path.read_text()) if path.exists() else {}
 
@@ -170,7 +165,9 @@ def prompt_inputs(forecast: pd.DataFrame) -> dict:
         .sort_values(ascending=False)
         .head(3)
     )
-    metrics = _load_metrics()
+    metrics = forecast.attrs.get("brief_metrics")
+    if metrics is None:
+        metrics = _load_metrics()
     if "test_wape" in metrics and "baseline_wape" in metrics:
         quality = (f"WAPE modèle {metrics['test_wape']:.1%}, "
                    f"baseline {metrics['baseline_wape']:.1%}")

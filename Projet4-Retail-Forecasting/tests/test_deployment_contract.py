@@ -127,3 +127,46 @@ def test_glue_optional_target_is_resolved(target, inline):
     exec(compile(ast.Module(body=[target_assignment], type_ignores=[]), str(path), 'exec'), namespace)
     assert namespace['target'] == ('s3://test/curated/sales/' if target is None
                                     else 's3://test/curated/isolated/')
+
+
+@pytest.mark.parametrize('mismatch', [None, 'artifact', 'image', 'handler', 'config', 'model', 'creating'])
+def test_invoke_checks_deployed_model_before_runtime(sm, monkeypatch, mismatch):
+    import io
+    import pandas as pd
+    container = {'ModelDataUrl': 's3://test/model', 'Image': 'image',
+                 'Environment': {'SAGEMAKER_PROGRAM': 'inference.py',
+                                 'SAGEMAKER_SUBMIT_DIRECTORY': '/opt/ml/model/code'}}
+    sm.describe_model.return_value = {'PrimaryContainer': container}
+    if mismatch == 'artifact':
+        container['ModelDataUrl'] = 's3://test/stale-v7'
+    elif mismatch == 'image':
+        container['Image'] = 'stale-image'
+    elif mismatch == 'handler':
+        container['Environment']['SAGEMAKER_PROGRAM'] = 'wrong.py'
+    elif mismatch == 'config':
+        sm.describe_endpoint.return_value['EndpointConfigName'] = 'stale-config'
+    elif mismatch == 'model':
+        sm.describe_endpoint_config.return_value['ProductionVariants'][0]['ModelName'] = 'old-model'
+    elif mismatch == 'creating':
+        sm.describe_endpoint.return_value['EndpointStatus'] = 'Creating'
+    runtime = Mock()
+    runtime.invoke_endpoint.return_value = {'Body': io.BytesIO(b'[9.0]')}
+    monkeypatch.setattr(deploy, '_runtime', lambda: runtime)
+    monkeypatch.setattr(deploy, 's3_client', Mock())
+    metadata = Mock(return_value={'features': ['feature'], 'horizons': [1]})
+    monkeypatch.setattr(deploy, 'model_metadata', metadata)
+    monkeypatch.setattr(deploy, 'read_curated', lambda _: pd.DataFrame())
+    rows = pd.DataFrame({'store_id': ['S01'], 'item_id': ['I001'],
+                         'horizon': [1], 'feature': [1.]})
+    monkeypatch.setattr(deploy, 'build_inference_rows', lambda *args, **kwargs: rows)
+    if mismatch:
+        with pytest.raises(ValueError):
+            deploy.invoke()
+        metadata.assert_not_called()
+        runtime.invoke_endpoint.assert_not_called()
+    else:
+        assert deploy.invoke() == 0
+        runtime.invoke_endpoint.assert_called_once()
+        metadata.assert_called_once_with(deploy.s3_client(), 's3://test/model')
+    sm.create_model.assert_not_called()
+    sm.create_endpoint.assert_not_called()

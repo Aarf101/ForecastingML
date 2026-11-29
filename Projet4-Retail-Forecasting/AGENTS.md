@@ -8,7 +8,7 @@ Projet **Retail ML Forecasting** (Projet 4) : prévision des ventes observées J
 
 | Commande | Effet |
 |---|---|
-| `make test` | pytest (224 tests, aucun service externe requis) |
+| `make test` | pytest (234 tests, aucun service externe requis) |
 | `make benchmark-median` | ablation locale L2/L1/médiane + calendrier, réplication indépendante, sans publication |
 | `make aws-chronos-validate` | surveillance des six partitions, Batch Transform réel et nettoyage du candidat |
 | `make benchmark-chronos` | comparaison exploratoire Chronos-2 / v7, 120 séries, aucun calcul AWS |
@@ -206,7 +206,10 @@ tests/ test_metrics, test_features, test_ingest, test_simulate, test_etl,
   et métriques du dashboard au même instantané de manifeste.
   Le déploiement serverless refuse désormais les configurations/endpoints
   incompatibles et les erreurs IAM ; Glue respecte son argument optionnel TARGET.
-  224 tests passent ; aucun redéploiement AWS ni nouvel entraînement pour ces
+  L'invocation vérifie aussi l'artefact réellement référencé par l'endpoint.
+  Le rapport optionnel transporte ses métriques avec les prévisions chargées,
+  sans relire le manifeste actif pour attribuer une qualité à un ancien lot.
+  234 tests passent ; aucun redéploiement AWS ni nouvel entraînement pour ces
   corrections. Rafraîchir le code déployé à la prochaine session du lab.
 
 - `AWS_PROFILE=""` dans `.env` fait planter boto3 → `config.py` supprime les variables

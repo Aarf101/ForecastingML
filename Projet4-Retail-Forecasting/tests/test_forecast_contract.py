@@ -306,3 +306,47 @@ def test_dashboard_forecast_and_metrics_share_one_manifest(monkeypatch):
     assert metrics['test_wape'] == .42
     assert snapshot.call_count == 1
     assert client.get_object.call_args.kwargs['Key'] == 'forecast/old.parquet'
+
+
+@pytest.mark.parametrize('metrics', [{}, {'test_wape': .42, 'baseline_wape': .56}])
+def test_brief_binds_metrics_to_forecast_snapshot(monkeypatch, metrics):
+    import io
+    from dataclasses import replace
+    from unittest.mock import Mock
+    from infra.sagemaker import lifecycle
+    from retail_forecast.agent import brief
+    from retail_forecast.ingest import storage
+
+    forecast = pd.DataFrame({'store_id': ['S01'], 'item_id': ['I001'],
+                             'horizon': [1], 'forecast_units': [9.], 'model_version': ['v7']})
+    buffer = io.BytesIO()
+    forecast.to_parquet(buffer, index=False)
+    client = Mock()
+    client.get_object.return_value = {'Body': io.BytesIO(buffer.getvalue())}
+    snapshots = Mock(side_effect=[
+        ({'forecast_key': 'forecast/old.parquet', 'metrics': metrics}, 'old'),
+        ({'forecast_key': 'forecast/new.parquet', 'metrics': {
+            'test_wape': .30, 'baseline_wape': .56}}, 'new'),
+    ])
+    monkeypatch.setattr(lifecycle, 'read_active', snapshots)
+    monkeypatch.setattr(storage, 's3_client', lambda: client)
+    monkeypatch.setattr(brief, 'SETTINGS', replace(brief.SETTINGS, bucket='test', s3_endpoint_url=''))
+    loaded = brief._load_forecast()
+    prompt = brief.build_prompt(loaded)
+    assert loaded.model_version.tolist() == ['v7']
+    assert ('42.0%' in prompt) if metrics else ('qualité non évaluée' in prompt)
+    assert '30.0%' not in prompt
+    assert snapshots.call_count == 1
+    assert client.get_object.call_args.kwargs['Key'] == 'forecast/old.parquet'
+
+
+def test_brief_without_bound_cloud_metrics_does_not_read_active(monkeypatch):
+    from dataclasses import replace
+    from unittest.mock import Mock
+    from retail_forecast.agent import brief
+    from retail_forecast.ingest import storage
+    monkeypatch.setattr(brief, 'SETTINGS', replace(brief.SETTINGS, bucket='test', s3_endpoint_url=''))
+    client = Mock(side_effect=AssertionError('aucune métrique non liée'))
+    monkeypatch.setattr(storage, 's3_client', client)
+    assert brief._load_metrics() == {}
+    client.assert_not_called()

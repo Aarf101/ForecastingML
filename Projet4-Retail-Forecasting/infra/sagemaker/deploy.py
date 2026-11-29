@@ -71,6 +71,17 @@ def _validate_endpoint(desc: dict) -> None:
         raise ValueError(f"endpoint indisponible : {desc.get('EndpointStatus')}")
 
 
+def _validate_config(config: dict) -> None:
+    """Vérifie le lien vers le modèle et les paramètres serverless attendus."""
+    variants = config.get("ProductionVariants", [])
+    if (len(variants) != 1
+            or variants[0].get("ModelName") != MODEL_NAME
+            or variants[0].get("ServerlessConfig") != {
+                "MemorySizeInMB": MEMORY_MB, "MaxConcurrency": MAX_CONCURRENCY}
+            or config.get("ShadowProductionVariants")):
+        raise ValueError("configuration existante incompatible : recréer le déploiement")
+
+
 def up(wait: bool = True, model_url: str | None = None) -> int:
     """Crée le modèle, la configuration serverless et l'endpoint."""
     sm = _sm()
@@ -84,13 +95,7 @@ def up(wait: bool = True, model_url: str | None = None) -> int:
 
     try:
         config = sm.describe_endpoint_config(EndpointConfigName=CONFIG_NAME)
-        variants = config.get("ProductionVariants", [])
-        if (len(variants) != 1
-                or variants[0].get("ModelName") != MODEL_NAME
-                or variants[0].get("ServerlessConfig") != {
-                    "MemorySizeInMB": MEMORY_MB, "MaxConcurrency": MAX_CONCURRENCY}
-                or config.get("ShadowProductionVariants")):
-            raise ValueError("configuration existante incompatible : recréer le déploiement")
+        _validate_config(config)
         print(f"[deploy] configuration existante : {CONFIG_NAME}")
     except ClientError as exc:
         if not _is_missing(exc):
@@ -142,7 +147,17 @@ def sample_rows():
     """
     s3 = s3_client()
     sm = _sm()
-    model_url, _image, _version = approved_model(sm)
+    model_url, image, _version = approved_model(sm)
+    desc = sm.describe_endpoint(EndpointName=ENDPOINT)
+    _validate_endpoint(desc)
+    if desc["EndpointStatus"] != "InService":
+        raise ValueError("endpoint indisponible pour une invocation")
+    _validate_config(sm.describe_endpoint_config(EndpointConfigName=CONFIG_NAME))
+    container = sm.describe_model(ModelName=MODEL_NAME)["PrimaryContainer"]
+    if (container.get("ModelDataUrl") != model_url or container.get("Image") != image
+            or container.get("Environment", {}).get("SAGEMAKER_PROGRAM") != "inference.py"
+            or container.get("Environment", {}).get("SAGEMAKER_SUBMIT_DIRECTORY") != "/opt/ml/model/code"):
+        raise ValueError("endpoint différent du modèle actif validé : recréer le déploiement")
     metadata = model_metadata(s3, model_url)
     features = metadata["features"]
     sales = read_curated(s3)

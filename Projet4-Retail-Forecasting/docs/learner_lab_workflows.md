@@ -309,3 +309,21 @@ la forme `--TARGET=curated/isolated/`. Sans argument, la destination reste
 Ces changements sont validés localement (224 tests, rapport
 `reports/deployment_fixes_tests.xml`) ; aucun déploiement AWS n'a été effectué.
 Le script Glue et le lanceur serverless doivent être actualisés au prochain lab.
+
+
+## Cohérence des consommateurs optionnels
+
+L'invocation serverless vérifie désormais l'état InService, les liens
+endpoint/configuration/modèle et le conteneur (artefact, image, handler) avant
+de construire les entrées du modèle actif. Un endpoint obsolète provoque une
+erreur avant l'appel runtime ; cette vérification ne crée aucune ressource.
+
+Le brief optionnel lit une seule fois le manifeste pour charger le Parquet et
+ses métriques. Ces métriques accompagnent le DataFrame jusqu'au prompt ; une
+publication ultérieure ne peut plus attribuer la qualité du nouveau modèle aux
+anciennes prévisions. Sans métriques liées en mode AWS, la qualité reste non
+évaluée. Le mode local conserve son rapport local.
+
+Validation locale : 234 tests réussis, rapport
+`reports/optional_consumer_fixes_tests.xml`. Aucun appel AWS ni redéploiement
+n'a été effectué ; actualiser ces commandes au prochain lab.
