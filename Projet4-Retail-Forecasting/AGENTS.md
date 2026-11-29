@@ -8,7 +8,7 @@ Projet **Retail ML Forecasting** (Projet 4) : prévision des ventes observées J
 
 | Commande | Effet |
 |---|---|
-| `make test` | pytest (203 tests, aucun service externe requis) |
+| `make test` | pytest (224 tests, aucun service externe requis) |
 | `make benchmark-median` | ablation locale L2/L1/médiane + calendrier, réplication indépendante, sans publication |
 | `make aws-chronos-validate` | surveillance des six partitions, Batch Transform réel et nettoyage du candidat |
 | `make benchmark-chronos` | comparaison exploratoire Chronos-2 / v7, 120 séries, aucun calcul AWS |
@@ -204,7 +204,9 @@ tests/ test_metrics, test_features, test_ingest, test_simulate, test_etl,
   La revue suivante étend l'arrêt au Batch Transform, vérifie chaque réessai
   Kinesis avant checkpoint, exclut les quantités illisibles et lie prévisions
   et métriques du dashboard au même instantané de manifeste.
-  203 tests passent ; aucun redéploiement AWS ni nouvel entraînement pour ces
+  Le déploiement serverless refuse désormais les configurations/endpoints
+  incompatibles et les erreurs IAM ; Glue respecte son argument optionnel TARGET.
+  224 tests passent ; aucun redéploiement AWS ni nouvel entraînement pour ces
   corrections. Rafraîchir le code déployé à la prochaine session du lab.
 
 - `AWS_PROFILE=""` dans `.env` fait planter boto3 → `config.py` supprime les variables

@@ -292,3 +292,20 @@ Ces corrections sont couvertes par la suite locale de 203 tests, sans service
 externe (`reports/review_followup_tests.xml`). Elles n'ont pas été redéployées
 ni testées en direct sur AWS. Le replay Kinesis alternatif exige sa propre mise
 à jour Lambda ; `make aws-workflows-up` ne le déploie pas.
+
+
+## Validation du déploiement optionnel et de la cible Glue
+
+Le lanceur serverless vérifie le modèle et les paramètres de la configuration
+existante, puis le lien endpoint/configuration et l'état de l'endpoint. Un écart
+interrompt la commande avec une erreur au lieu d'annoncer un déploiement réussi.
+Les refus IAM et les requêtes invalides sont propagés ; seule une absence de
+ressource identifiée autorise sa création. La commande ne remplace pas un endpoint
+incompatible automatiquement : `down` puis `up` reste le parcours documenté.
+
+Le script Glue résout désormais `--TARGET` lorsqu'il est fourni, y compris sous
+la forme `--TARGET=curated/isolated/`. Sans argument, la destination reste
+`curated/sales/`. L'écriture reste en mode overwrite sur la destination choisie.
+Ces changements sont validés localement (224 tests, rapport
+`reports/deployment_fixes_tests.xml`) ; aucun déploiement AWS n'a été effectué.
+Le script Glue et le lanceur serverless doivent être actualisés au prochain lab.

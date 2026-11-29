@@ -25,6 +25,8 @@ from __future__ import annotations
 import argparse
 import json
 
+from botocore.exceptions import ClientError
+
 from infra.sagemaker.batch_transform import (
     approved_model,
     build_inference_rows,
@@ -52,6 +54,23 @@ def _runtime():
     return _boto_session().client("sagemaker-runtime")
 
 
+def _is_missing(exc: ClientError) -> bool:
+    """Distingue une ressource absente d'un refus IAM ou d'une requête invalide."""
+    error = exc.response.get("Error", {})
+    message = error.get("Message", "").lower()
+    return error.get("Code") == "ValidationException" and any(
+        text in message for text in ("could not find", "does not exist", "not found")
+    )
+
+
+def _validate_endpoint(desc: dict) -> None:
+    """Refuse un endpoint relié à une autre configuration ou inutilisable."""
+    if desc.get("EndpointConfigName") != CONFIG_NAME:
+        raise ValueError("endpoint existant incompatible : recréer le déploiement")
+    if desc.get("EndpointStatus") not in ("Creating", "InService"):
+        raise ValueError(f"endpoint indisponible : {desc.get('EndpointStatus')}")
+
+
 def up(wait: bool = True, model_url: str | None = None) -> int:
     """Crée le modèle, la configuration serverless et l'endpoint."""
     sm = _sm()
@@ -64,9 +83,18 @@ def up(wait: bool = True, model_url: str | None = None) -> int:
     ensure_model(sm, MODEL_NAME, image, model_url, serverless=True)
 
     try:
-        sm.describe_endpoint_config(EndpointConfigName=CONFIG_NAME)
+        config = sm.describe_endpoint_config(EndpointConfigName=CONFIG_NAME)
+        variants = config.get("ProductionVariants", [])
+        if (len(variants) != 1
+                or variants[0].get("ModelName") != MODEL_NAME
+                or variants[0].get("ServerlessConfig") != {
+                    "MemorySizeInMB": MEMORY_MB, "MaxConcurrency": MAX_CONCURRENCY}
+                or config.get("ShadowProductionVariants")):
+            raise ValueError("configuration existante incompatible : recréer le déploiement")
         print(f"[deploy] configuration existante : {CONFIG_NAME}")
-    except sm.exceptions.ClientError:
+    except ClientError as exc:
+        if not _is_missing(exc):
+            raise
         sm.create_endpoint_config(
             EndpointConfigName=CONFIG_NAME,
             ProductionVariants=[
@@ -85,8 +113,11 @@ def up(wait: bool = True, model_url: str | None = None) -> int:
 
     try:
         desc = sm.describe_endpoint(EndpointName=ENDPOINT)
+        _validate_endpoint(desc)
         print(f"[deploy] endpoint existant : {desc['EndpointStatus']}")
-    except sm.exceptions.ClientError:
+    except ClientError as exc:
+        if not _is_missing(exc):
+            raise
         sm.create_endpoint(EndpointName=ENDPOINT, EndpointConfigName=CONFIG_NAME)
         print(f"[deploy] endpoint demandé : {ENDPOINT} (1-5 min)")
 
@@ -97,6 +128,7 @@ def up(wait: bool = True, model_url: str | None = None) -> int:
         EndpointName=ENDPOINT,
         WaiterConfig={"Delay": 15, "MaxAttempts": 40},
     )
+    _validate_endpoint(sm.describe_endpoint(EndpointName=ENDPOINT))
     print(f"[deploy] InService · {ENDPOINT}")
     print("[deploy] suite : python -m infra.sagemaker.deploy invoke")
     return 0

@@ -55,7 +55,15 @@ SCHEMA = {
     "event_time": "timestamp",
 }
 
-args = getResolvedOptions(sys.argv, ["JOB_NAME", "BUCKET"])
+def resolve_args(argv):
+    """Résout TARGET uniquement lorsqu'il est fourni, sinon garde le défaut."""
+    names = ["JOB_NAME", "BUCKET"]
+    if any(arg == "--TARGET" or arg.startswith("--TARGET=") for arg in argv):
+        names.append("TARGET")
+    return getResolvedOptions(argv, names)
+
+
+args = resolve_args(sys.argv)
 sc = SparkContext.getOrCreate()
 glue_context = GlueContext(sc)
 spark = glue_context.spark_session
