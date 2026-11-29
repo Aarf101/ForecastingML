@@ -14,6 +14,8 @@ import argparse
 import json
 import time
 from collections.abc import Iterator
+from collections import deque
+import logging
 from pathlib import Path
 
 import pandas as pd
@@ -36,6 +38,9 @@ RECORD_FIELDS = (
 )
 INT_FIELDS = {"promo", "is_holiday", "lead_time_days", "stock_on_hand", "stockout", "units"}
 FLOAT_FIELDS = {"unit_price"}
+MAX_PENDING = 500
+DELIVERY_TIMEOUT = 60
+logger = logging.getLogger(__name__)
 
 
 def record_from_row(row: dict, event_time: str | None = None) -> dict:
@@ -117,23 +122,35 @@ def produce(
 ) -> int:
     """Envoie les événements ; renvoie le nombre de messages produits."""
     producer = build_producer(bootstrap)
+    pending = deque()
     sent = 0
     started = time.monotonic()
     try:
         while True:
             for rec in records_from_frame(df, limit=limit):
-                producer.send(topic, rec)
+                pending.append(producer.send(topic, rec))
+                # Fenêtre bornée : conserve le débit sans ignorer les erreurs asynchrones.
+                if len(pending) >= MAX_PENDING:
+                    pending.popleft().get(timeout=DELIVERY_TIMEOUT)
                 sent += 1
                 if rate:
                     time.sleep(1.0 / rate)
                 if progress_every and sent % progress_every == 0:
                     elapsed = max(time.monotonic() - started, 1e-9)
-                    print(f"[producer] {sent:,} messages  ({sent / elapsed:,.0f}/s)", flush=True)
+                    print(f"[producer] {sent:,} messages soumis  ({sent / elapsed:,.0f}/s)", flush=True)
+            while pending:
+                pending.popleft().get(timeout=DELIVERY_TIMEOUT)
             if not loop:
                 break
-    finally:
-        producer.flush()
-        producer.close()
+    except BaseException:
+        # Une erreur de fermeture ne doit pas masquer l'échec de livraison.
+        try:
+            producer.close(timeout=0)
+        except Exception:
+            logger.exception("échec de fermeture du producteur après une erreur")
+        raise
+    else:
+        producer.close(timeout=DELIVERY_TIMEOUT)
     elapsed = max(time.monotonic() - started, 1e-9)
     print(f"[producer] terminé : {sent:,} messages vers '{topic}' en {elapsed:.1f}s")
     return sent

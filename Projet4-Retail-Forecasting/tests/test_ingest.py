@@ -69,7 +69,7 @@ def test_batch_key_uses_utc_date():
     now = datetime(2024, 5, 6, 23, 59, 59, tzinfo=timezone.utc)
     ingest_date, key = batch_key(now, seq=2)
     assert ingest_date == "2024-05-06"
-    assert key.endswith("-0002.json.gz")
+    assert "-0002-" in key and key.endswith(".json.gz")
     assert "ingest_date=2024-05-06" in key
 
 
@@ -102,6 +102,78 @@ class _FakeConsumer:
 
     def commit(self):  # pragma: no cover - appelé par run()
         self.commits += 1
+
+
+def test_concurrent_consumers_do_not_overwrite_committed_batches(tmp_path):
+    """Même seconde et même compteur : les deux objets doivent subsister."""
+    now = datetime(2024, 5, 6, tzinfo=timezone.utc)
+    consumers = [_FakeConsumer([{"units": value}]) for value in (3, 7)]
+    for consumer in consumers:
+        run(consumer, LocalSink(tmp_path), batch_size=1, now_fn=lambda: now, log=lambda *_: None)
+    files = list(tmp_path.rglob("*.json.gz"))
+    assert len(files) == 2
+    assert sorted(json.loads(gzip.decompress(p.read_bytes()))["units"] for p in files) == [3, 7]
+    assert all(consumer.commits == 1 for consumer in consumers)
+
+
+@pytest.mark.parametrize("window", [1, 500])
+def test_producer_propagates_async_delivery_failure(monkeypatch, window):
+    """L'erreur doit remonter aussi bien pendant l'envoi qu'au dernier lot."""
+    from unittest.mock import Mock
+    from retail_forecast.ingest import producer
+
+    fake = Mock()
+    fake.send.return_value.get.side_effect = RuntimeError("delivery failed")
+    monkeypatch.setattr(producer, "build_producer", lambda *_: fake)
+    monkeypatch.setattr(producer, "MAX_PENDING", window)
+    with pytest.raises(RuntimeError, match="delivery failed"):
+        producer.produce(pd.DataFrame([{"date": "2024-01-01", "units": 3}]), "sales", "fake")
+    fake.close.assert_called_once_with(timeout=0)
+
+
+def test_producer_checks_all_deliveries_with_bounded_memory(monkeypatch):
+    """Le succès suppose tous les accusés, avec une fenêtre réellement bornée."""
+    from unittest.mock import Mock
+    from retail_forecast.ingest import producer
+
+    outstanding = 0
+    peak = 0
+    futures = []
+
+    def send(*_):
+        nonlocal outstanding, peak
+        outstanding += 1
+        peak = max(peak, outstanding)
+        future = Mock()
+        def acknowledge(**_):
+            nonlocal outstanding
+            outstanding -= 1
+        future.get.side_effect = acknowledge
+        futures.append(future)
+        return future
+
+    fake = Mock()
+    fake.send.side_effect = send
+    monkeypatch.setattr(producer, "build_producer", lambda *_: fake)
+    monkeypatch.setattr(producer, "MAX_PENDING", 2)
+    assert producer.produce(pd.DataFrame([{"units": n} for n in range(5)]), "sales", "fake") == 5
+    assert peak == 2 and outstanding == 0
+    for future in futures:
+        future.get.assert_called_once_with(timeout=producer.DELIVERY_TIMEOUT)
+    fake.close.assert_called_once_with(timeout=producer.DELIVERY_TIMEOUT)
+
+
+def test_producer_cleanup_failure_preserves_delivery_error(monkeypatch, caplog):
+    from unittest.mock import Mock
+    from retail_forecast.ingest import producer
+
+    fake = Mock()
+    fake.send.return_value.get.side_effect = RuntimeError("delivery failed")
+    fake.close.side_effect = ValueError("close failed")
+    monkeypatch.setattr(producer, "build_producer", lambda *_: fake)
+    with pytest.raises(RuntimeError, match="delivery failed"):
+        producer.produce(pd.DataFrame([{"units": 3}]), "sales", "fake")
+    assert "fermeture" in caplog.text
 
 
 def test_run_writes_expected_batches_and_commits(tmp_path):

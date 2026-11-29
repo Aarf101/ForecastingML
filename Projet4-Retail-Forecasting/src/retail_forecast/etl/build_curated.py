@@ -92,8 +92,9 @@ def clean(df: pd.DataFrame) -> pd.DataFrame:
 
     # Le flux d'événements peut rejouer une vente : on garde la dernière reçue.
     if "event_time" in out.columns:
-        out["event_time"] = pd.to_datetime(out["event_time"], errors="coerce")
-        out = out.sort_values("event_time")
+        out["event_time"] = pd.to_datetime(out["event_time"], errors="coerce", utc=True, format="mixed")
+        # Comme Glue : un événement daté prime sur l'historique sans horodatage.
+        out = out.sort_values("event_time", na_position="first", kind="stable")
     before = len(out)
     out = out.drop_duplicates(subset=["store_id", "item_id", "date"], keep="last")
     duplicates = before - len(out)

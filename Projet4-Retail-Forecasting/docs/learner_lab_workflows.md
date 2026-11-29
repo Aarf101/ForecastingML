@@ -97,6 +97,11 @@ une approbation moins rigoureuse.
 
 Le Processing pilote reste facturé pendant l'attente des jobs imbriqués. Son
 plafond est 10 500 secondes ; le pipeline interne est arrêté après deux heures.
+Depuis la correction locale du 29 novembre, une erreur d'attente ou une
+interruption Python demande aussi l'arrêt de l'exécution démarrée par ce pilote.
+Un échec de cette demande est journalisé sans masquer l'erreur initiale.
+Cette protection demande un redéploiement du code (`make aws-workflows-up`) ;
+elle ne garantit pas le nettoyage après une destruction forcée du conteneur.
 En cas d'arrêt manuel du workflow, contrôler aussi les jobs imbriqués SageMaker
 et les arrêter si nécessaire : l'annulation d'un parent ne garantit pas leur arrêt.
 

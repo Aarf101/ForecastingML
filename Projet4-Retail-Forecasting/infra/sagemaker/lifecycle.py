@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import time
 import uuid
 
@@ -14,6 +15,32 @@ from retail_forecast.ingest.storage import s3_client
 
 ACTIVE_KEY = "deployment/active.json"
 HORIZONS = list(range(1, 17))
+logger = logging.getLogger(__name__)
+
+
+def wait_pipeline(sm, execution_arn, *, timeout=7200, poll=20):
+    """Attend son exécution et demande son arrêt si le pilote échoue."""
+    deadline = time.monotonic() + timeout
+    active = True
+    try:
+        while True:
+            status = sm.describe_pipeline_execution(PipelineExecutionArn=execution_arn)
+            state = status["PipelineExecutionStatus"]
+            active = state not in ("Succeeded", "Failed", "Stopped", "Stopping")
+            if state == "Succeeded":
+                return
+            if not active:
+                raise RuntimeError(f"pipeline : {status}")
+            if time.monotonic() > deadline:
+                raise TimeoutError("pipeline interrompu après deux heures")
+            time.sleep(poll)
+    except BaseException:
+        if active:
+            try:
+                sm.stop_pipeline_execution(PipelineExecutionArn=execution_arn)
+            except Exception:
+                logger.exception("arrêt impossible de l'exécution %s", execution_arn)
+        raise
 
 
 def read_active(s3, *, optional=False):
@@ -97,17 +124,7 @@ def run(mode, evaluated_execution=None):
             pipeline = build_pipeline(SETTINGS.wape_threshold, ",".join(map(str, HORIZONS)))
             pipeline.upsert(role_arn=SETTINGS.role_arn)
             execution_arn = pipeline.start().arn
-            deadline = time.monotonic() + 7200
-            while True:
-                status = sm.describe_pipeline_execution(PipelineExecutionArn=execution_arn)
-                if status["PipelineExecutionStatus"] == "Succeeded":
-                    break
-                if status["PipelineExecutionStatus"] in ("Failed", "Stopped", "Stopping"):
-                    raise RuntimeError(f"pipeline : {status}")
-                if time.monotonic() > deadline:
-                    sm.stop_pipeline_execution(PipelineExecutionArn=execution_arn)
-                    raise TimeoutError("pipeline interrompu après deux heures")
-                time.sleep(20)
+            wait_pipeline(sm, execution_arn)
             packages = []
             gates = []
             for page in sm.get_paginator("list_pipeline_execution_steps").paginate(

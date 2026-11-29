@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import time
+import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -89,7 +90,7 @@ class LocalSink:
 def batch_key(now: datetime, seq: int, prefix: str = "raw/sales") -> tuple[str, str]:
     """Construit la partition + la clé S3 d'un lot."""
     ingest_date = now.strftime("%Y-%m-%d")
-    batch_id = f"batch-{now.strftime('%Y%m%dT%H%M%S')}-{seq:04d}"
+    batch_id = f"batch-{now.strftime('%Y%m%dT%H%M%S')}-{seq:04d}-{uuid.uuid4().hex}"
     return ingest_date, raw_key(ingest_date, batch_id, prefix=prefix)
 
 

@@ -19,7 +19,7 @@ pour Chronos-2** sur le test historique du même catalogue actif. RMSLE :
 
 Le workflow complet a réussi, **19 200 prévisions** ont été publiées et leurs
 valeurs correspondent exactement à l'artefact évalué. v7 reste conservé dans
-le manifeste précédent. **169 tests passent** ; notebook arrêté, aucun endpoint,
+le manifeste précédent. **188 tests passent** ; notebook arrêté, aucun endpoint,
 jobs terminés, horaires désactivés.
 Voir [l'intégration](docs/median_production.md) et
 [la preuve AWS](docs/evidence/median_aws_integration.json).
@@ -37,7 +37,7 @@ ci-dessous précèdent la correction du split et de la baseline.
 Le workflow mensuel complet a réussi sans reprise, avec **v7**, **19 200 prévisions**
 et des quantiles **P10/P90** sur les 16 horizons. L’évaluation indépendante mesure
 une couverture empirique de **78,3 %**, pour 80 % nominal. Le HPO a terminé ses
-six essais sur J+1 ; son objectif est `valid_wape`. **169 tests locaux passent**, dont les contrôles des benchmarks et de l'intégration médiane/calendrier.
+six essais sur J+1 ; son objectif est `valid_wape`. **188 tests locaux passent**, dont les contrôles des benchmarks, de l'intégration médiane et des erreurs d'ingestion/orchestration.
 
 - [Rapport final PDF](output/pdf/rapport_final.pdf) et [version texte](docs/rapport_final.md).
 - [Diapositives éditables](docs/slides.pptx) et [PDF](output/pdf/slides.pdf).
@@ -70,6 +70,12 @@ désactivés ; données et modèles conservés. Voir [la preuve de nettoyage](do
 Les nouveaux entraînements utilisent **LightGBM médian + calendrier cible**
 (`median_calendar_v1`), avec P10/P90 et compatibilité des anciens artefacts L2.
 Voir [l'intégration et sa preuve AWS](docs/median_production.md).
+
+Les corrections du 29 novembre sont testées localement : contrôle des accusés
+Kafka, clés de lots uniques, déduplication locale et demande d'arrêt du pipeline
+si le pilote échoue pendant l'attente. Le code AWS n'a pas été redéployé à cette
+occasion ; actualiser les workflows avec `make aws-workflows-up` à la prochaine
+session du lab, puis rafraîchir séparément le dépôt des éventuels workers EC2.
 
 Le parcours corrigé est décrit dans [docs/learner_lab_workflows.md](docs/learner_lab_workflows.md).
 `make aws-workflows-up` déploie les workflows mensuel et quotidien, horaires

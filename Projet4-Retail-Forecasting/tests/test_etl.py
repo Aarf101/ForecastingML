@@ -75,3 +75,20 @@ def test_clean_sorts_by_series_and_date():
 def test_clean_rejects_missing_columns():
     with pytest.raises(ValueError, match="colonnes manquantes"):
         clean(_raw([{"date": "2024-01-01", "store_id": "S01"}]))
+
+
+@pytest.mark.parametrize("event_time", [None, "invalid"])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_timestamped_correction_wins_over_undated_history(event_time, reverse):
+    """L'ordre des fichiers ne doit pas faire gagner l'historique sans date."""
+    key = {"date": "2024-01-01", "store_id": "S01", "item_id": "I001"}
+    rows = [{**key, "units": 9, "event_time": "2024-01-02T10:00:00Z"},
+            {**key, "units": 1, "event_time": event_time}]
+    assert clean(_raw(rows[::-1] if reverse else rows)).units.tolist() == [9]
+
+
+def test_clean_orders_events_by_absolute_utc_time():
+    key = {"date": "2024-01-01", "store_id": "S01", "item_id": "I001"}
+    rows = [{**key, "units": 9, "event_time": "2024-01-02T10:00:00Z"},
+            {**key, "units": 1, "event_time": "2024-01-02T11:00:00+02:00"}]
+    assert clean(_raw(rows)).units.tolist() == [9]

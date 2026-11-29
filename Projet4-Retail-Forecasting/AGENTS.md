@@ -8,7 +8,7 @@ Projet **Retail ML Forecasting** (Projet 4) : prévision des ventes observées J
 
 | Commande | Effet |
 |---|---|
-| `make test` | pytest (169 tests, aucun service externe requis) |
+| `make test` | pytest (188 tests, aucun service externe requis) |
 | `make benchmark-median` | ablation locale L2/L1/médiane + calendrier, réplication indépendante, sans publication |
 | `make aws-chronos-validate` | surveillance des six partitions, Batch Transform réel et nettoyage du candidat |
 | `make benchmark-chronos` | comparaison exploratoire Chronos-2 / v7, 120 séries, aucun calcul AWS |
@@ -145,7 +145,7 @@ tests/ test_metrics, test_features, test_ingest, test_simulate, test_etl,
   Chronos **0,414794** porte sur ces mêmes données, mais ce test reste réutilisé.
 - L'expérience initiale était locale et ponctuelle. Le profil est désormais
   intégré au train local/AWS, à l'évaluation indépendante, au Batch Transform
-  et au HPO ; 169 tests passent (profils ancien/nouveau, brut/prétraité).
+  et au HPO ; les tests couvrent les profils ancien/nouveau, brut/prétraité.
   Voir `docs/median_production.md` et `docs/evidence/median_aws_integration.json`
   pour le statut de l'exécution AWS et la version effectivement active.
 - Migration terminée : **v8 actif**, workflow `median-calendar-20261126-214959`
@@ -197,6 +197,12 @@ tests/ test_metrics, test_features, test_ingest, test_simulate, test_etl,
    les composants réellement validés dans AWS.
 
 ## Pièges rencontrés
+
+- Corrections locales du 29 novembre : accusés Kafka vérifiés (fenêtre bornée),
+  clés de lots avec UUID, priorité aux événements datés dans l'ETL local et
+  arrêt du pipeline démarré si son pilote échoue pendant l'attente.
+  188 tests passent ; aucun redéploiement AWS ni nouvel entraînement pour ces
+  corrections. Rafraîchir le code déployé à la prochaine session du lab.
 
 - `AWS_PROFILE=""` dans `.env` fait planter boto3 → `config.py` supprime les variables
   AWS vides au chargement. Ne pas « corriger » ça.

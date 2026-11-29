@@ -36,6 +36,65 @@ def test_failure_does_not_publish(monkeypatch):
     publish.assert_not_called()
 
 
+def test_polling_failure_cancels_only_the_pipeline_started_by_this_run(monkeypatch):
+    """Un pilote défaillant ne doit pas abandonner son entraînement payant."""
+    from infra.sagemaker import launch, pipeline, register
+    sm = Mock()
+    sm.describe_pipeline_execution.side_effect = RuntimeError("poll failed")
+    build = Mock()
+    build.return_value.start.return_value.arn = "arn:own-execution"
+    monkeypatch.setattr(launch, "_sm_client", lambda: sm)
+    monkeypatch.setattr(pipeline, "build_pipeline", build)
+    monkeypatch.setattr(register, "ensure_group", Mock())
+    monkeypatch.setattr(lifecycle, "s3_client", Mock())
+    monkeypatch.setattr(lifecycle, "read_active", lambda *a, **kw: (None, None))
+    publish = Mock()
+    monkeypatch.setattr(lifecycle, "publish", publish)
+    with pytest.raises(RuntimeError, match="poll failed"):
+        lifecycle.run("training")
+    sm.stop_pipeline_execution.assert_called_once_with(PipelineExecutionArn="arn:own-execution")
+    publish.assert_not_called()
+
+
+@pytest.mark.parametrize("failure", [RuntimeError("poll failed"), KeyboardInterrupt()])
+def test_pipeline_wait_cancels_on_error_or_interruption(failure):
+    sm = Mock()
+    sm.describe_pipeline_execution.side_effect = failure
+    with pytest.raises(type(failure)):
+        lifecycle.wait_pipeline(sm, "own")
+    sm.stop_pipeline_execution.assert_called_once_with(PipelineExecutionArn="own")
+
+
+def test_pipeline_timeout_requests_one_stop(monkeypatch):
+    sm = Mock()
+    sm.describe_pipeline_execution.return_value = {"PipelineExecutionStatus": "Executing"}
+    monkeypatch.setattr(lifecycle.time, "monotonic", Mock(side_effect=[0, 2]))
+    with pytest.raises(TimeoutError):
+        lifecycle.wait_pipeline(sm, "own", timeout=1)
+    sm.stop_pipeline_execution.assert_called_once_with(PipelineExecutionArn="own")
+
+
+@pytest.mark.parametrize("state", ["Succeeded", "Failed", "Stopped", "Stopping"])
+def test_pipeline_wait_does_not_cancel_terminal_execution(state):
+    sm = Mock()
+    sm.describe_pipeline_execution.return_value = {"PipelineExecutionStatus": state}
+    if state == "Succeeded":
+        lifecycle.wait_pipeline(sm, "own")
+    else:
+        with pytest.raises(RuntimeError):
+            lifecycle.wait_pipeline(sm, "own")
+    sm.stop_pipeline_execution.assert_not_called()
+
+
+def test_pipeline_stop_failure_preserves_original_error(caplog):
+    sm = Mock()
+    sm.describe_pipeline_execution.side_effect = RuntimeError("poll failed")
+    sm.stop_pipeline_execution.side_effect = ValueError("stop failed")
+    with pytest.raises(RuntimeError, match="poll failed"):
+        lifecycle.wait_pipeline(sm, "own")
+    assert "arrêt impossible" in caplog.text
+
+
 def test_read_active_never_swallows_access_denied():
     s3 = Mock()
     s3.get_object.side_effect = ClientError({'Error': {'Code': 'AccessDenied'}}, 'GetObject')
