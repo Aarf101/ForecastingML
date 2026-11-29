@@ -4,8 +4,9 @@ Rôle : remplacer le ``producer.py`` local. Le Lambda lit des morceaux JSONL gzi
 depuis S3 (``REPLAY_PREFIX``) et les publie dans un stream Kinesis par lots de
 500 enregistrements (``PutRecords``). Une checkpoint dans S3 mémorise le
 couple (chunk, offset) pour qu'une nouvelle invocation reprenne là où la
-précédente s'est arrêtée : l'invocation peut donc être interrompue sans perte ni
-double envoi.
+précédente s'est arrêtée : l'invocation peut donc être interrompue sans perte.
+Un arrêt entre publication et checkpoint peut entraîner un double envoi ;
+la déduplication aval reste nécessaire.
 
 Variables d'environnement attendues :
   BUCKET          bucket du lac de données
@@ -63,7 +64,7 @@ def _decode(body: bytes) -> list[dict]:
 
 
 def _put_records(stream: str, records: list[dict]) -> int:
-    """Publie un lot en Kinesis ; réessaie une fois les enregistrements en échec.
+    """Publie un lot en Kinesis ; réessaie les échecs avant de confirmer le lot.
 
     Chaque enregistrement est terminé par ``\\n`` : Firehose concatène les
     enregistrements **tels quels**, donc sans ce séparateur l'objet S3 contient
@@ -76,16 +77,19 @@ def _put_records(stream: str, records: list[dict]) -> int:
         }
         for r in records
     ]
-    resp = _kinesis.put_records(StreamName=stream, Records=entries)
-    failed = resp.get("FailedRecordCount", 0)
-    if failed:
-        # Les échecs sont signalés par un ErrorCode dans la réponse : on renvoie
-        # une seule fois ces enregistrements, suffisant pour du throttling passager.
-        retry = [
-            e for e, out in zip(entries, resp["Records"]) if out.get("ErrorCode")
-        ]
-        if retry:
-            _kinesis.put_records(StreamName=stream, Records=retry)
+    pending = entries
+    for attempt in range(4):
+        if not pending:
+            break
+        if attempt:
+            time.sleep(0.2 * 2 ** (attempt - 1))
+        resp = _kinesis.put_records(StreamName=stream, Records=pending)
+        results = resp["Records"]
+        if len(results) != len(pending):
+            raise RuntimeError("réponse Kinesis incomplète ; checkpoint conservé")
+        pending = [entry for entry, result in zip(pending, results) if result.get("ErrorCode")]
+    if pending:
+        raise RuntimeError(f"{len(pending)} enregistrement(s) Kinesis en échec ; checkpoint conservé")
     return len(entries)
 
 

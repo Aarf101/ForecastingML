@@ -18,11 +18,12 @@ import argparse
 import io
 import json
 import math
+import logging
 import tarfile
 from datetime import datetime, timezone
 
 import pandas as pd
-from botocore.exceptions import ClientError, WaiterError
+from botocore.exceptions import ClientError
 
 from infra.sagemaker.launch import _sm_client
 from retail_forecast.config import SETTINGS
@@ -218,11 +219,19 @@ def run_transform(sm, job_name: str, model_name: str, input_uri: str) -> None:
         sm.get_waiter("transform_job_completed_or_stopped").wait(
             TransformJobName=job_name, WaiterConfig={"Delay": 15, "MaxAttempts": 60}
         )
-    except WaiterError:
-        if sm.describe_transform_job(TransformJobName=job_name)["TransformJobStatus"] == "InProgress":
-            sm.stop_transform_job(TransformJobName=job_name)
+        status = sm.describe_transform_job(TransformJobName=job_name)["TransformJobStatus"]
+    except BaseException:
+        # Même si la lecture du statut échoue, tenter l'arrêt du seul job créé ici.
+        try:
+            state = sm.describe_transform_job(TransformJobName=job_name)["TransformJobStatus"]
+        except Exception:
+            state = "InProgress"
+        if state == "InProgress":
+            try:
+                sm.stop_transform_job(TransformJobName=job_name)
+            except Exception:
+                logging.getLogger(__name__).exception("arrêt impossible du transform %s", job_name)
         raise
-    status = sm.describe_transform_job(TransformJobName=job_name)["TransformJobStatus"]
     print(f"[transform] statut {status}")
     if status != "Completed":
         raise SystemExit(f"transform job {status} : voir CloudWatch")

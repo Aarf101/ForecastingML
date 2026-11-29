@@ -264,3 +264,31 @@ def test_endpoint_cleanup_waits_before_removing_dependencies(monkeypatch):
     sm.delete_model.side_effect = lambda **kw: events.append('model')
     assert deploy.down() == 0
     assert events == ['endpoint', 'wait', 'config', 'model']
+
+
+@pytest.mark.parametrize('failure', [ConnectionError('offline'), KeyboardInterrupt()])
+@pytest.mark.parametrize('describe_fails', [False, True])
+def test_transform_interruption_stops_job_and_preserves_error(failure, describe_fails):
+    from infra.sagemaker.batch_transform import run_transform
+    sm = Mock()
+    sm.get_waiter.return_value.wait.side_effect = failure
+    if describe_fails:
+        sm.describe_transform_job.side_effect = ConnectionError('offline')
+    else:
+        sm.describe_transform_job.return_value = {'TransformJobStatus': 'InProgress'}
+    sm.stop_transform_job.side_effect = RuntimeError('cleanup failed')
+    with pytest.raises(type(failure)) as caught:
+        run_transform(sm, 'own-job', 'model', 's3://b/input')
+    assert caught.value is failure
+    sm.stop_transform_job.assert_called_once_with(TransformJobName='own-job')
+
+
+@pytest.mark.parametrize('state', ['Completed', 'Failed', 'Stopped', 'Stopping'])
+def test_transform_terminal_job_is_not_stopped(state):
+    from infra.sagemaker.batch_transform import run_transform
+    sm = Mock()
+    sm.get_waiter.return_value.wait.side_effect = ConnectionError('offline')
+    sm.describe_transform_job.return_value = {'TransformJobStatus': state}
+    with pytest.raises(ConnectionError):
+        run_transform(sm, 'own-job', 'model', 's3://b/input')
+    sm.stop_transform_job.assert_not_called()

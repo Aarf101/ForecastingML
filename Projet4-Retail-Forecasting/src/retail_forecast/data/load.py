@@ -185,6 +185,8 @@ def normalize(
 
     out = out.copy()
     out["date"] = pd.to_datetime(out["date"], errors="coerce").dt.normalize()
+    # Une cible illisible reste inconnue ; elle ne représente pas une vente nulle.
+    out["units"] = pd.to_numeric(out["units"], errors="coerce")
     out = out.dropna(subset=["date", "store_id", "item_id", "units"])
 
     for col in INT_COLS:

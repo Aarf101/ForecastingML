@@ -24,15 +24,6 @@ from retail_forecast.ingest.storage import s3_client
 BUCKET = SETTINGS.bucket
 
 
-def _forecast_key():
-    """Le manifeste lie atomiquement le modèle actif à son lot validé."""
-    from infra.sagemaker.lifecycle import read_active
-    from retail_forecast.ingest.storage import s3_client
-
-    active, _etag = read_active(s3_client())
-    return active["forecast_key"]
-
-
 def _s3():
     """Même configuration S3 que l'ingestion, y compris s3mock en local."""
     return s3_client()
@@ -42,21 +33,24 @@ st.set_page_config(page_title="Retail ML Forecasting", page_icon="🛒", layout=
 
 
 @st.cache_data(ttl=300, show_spinner=False)
-def load_forecast() -> tuple[pd.DataFrame, str]:
-    """Prévisions : S3 d'abord, sinon data/forecast/."""
+def load_forecast() -> tuple[pd.DataFrame, str, dict]:
+    """Prévisions et métriques liées au même manifeste, sinon fichiers locaux."""
     local = ROOT / "data" / "forecast" / "forecast.parquet"
     if BUCKET and not SETTINGS.s3_endpoint_url:
         try:
-            body = _s3().get_object(
-                Bucket=BUCKET, Key=_forecast_key()
+            from infra.sagemaker.lifecycle import read_active
+            client = _s3()
+            active, _etag = read_active(client)
+            body = client.get_object(
+                Bucket=BUCKET, Key=active["forecast_key"]
             )["Body"].read()
-            return pd.read_parquet(io.BytesIO(body)), f"s3://{BUCKET}"
+            return pd.read_parquet(io.BytesIO(body)), f"s3://{BUCKET}", active.get("metrics", {})
         except Exception as exc:
             st.error(f"Prévisions actives AWS indisponibles ({type(exc).__name__}). "
                      "Terminer retail-training avant de consulter le dashboard.")
             st.stop()
     if local.exists():
-        return pd.read_parquet(local), "local"
+        return pd.read_parquet(local), "local", load_metrics()
     st.error("Aucune prévision trouvée : lancer `make sagemaker-transform`.")
     st.stop()
 
@@ -97,10 +91,6 @@ def load_history() -> pd.DataFrame:
 @st.cache_data(ttl=300, show_spinner=False)
 def load_metrics() -> dict:
     """Métriques du dernier entraînement (copie locale du rapport)."""
-    if BUCKET and not SETTINGS.s3_endpoint_url:
-        from infra.sagemaker.lifecycle import read_active
-        active, _etag = read_active(_s3())
-        return active.get("metrics", {})
     for name in ("local_baseline.json",):
         path = ROOT / "reports" / name
         if path.exists():
@@ -108,9 +98,8 @@ def load_metrics() -> dict:
     return {}  # sur SageMaker les métriques ne sont pas déposées avec l'app
 
 
-forecast, source = load_forecast()
+forecast, source, metrics = load_forecast()
 history = load_history()
-metrics = load_metrics()
 
 st.title(f"🛒 Prévision de la demande — jusqu'à J+{forecast['horizon'].max()}")
 st.caption("Cible : ventes observées ; la demande perdue pendant les ruptures n’est pas estimée.")

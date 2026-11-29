@@ -19,7 +19,7 @@ pour Chronos-2** sur le test historique du même catalogue actif. RMSLE :
 
 Le workflow complet a réussi, **19 200 prévisions** ont été publiées et leurs
 valeurs correspondent exactement à l'artefact évalué. v7 reste conservé dans
-le manifeste précédent. **188 tests passent** ; notebook arrêté, aucun endpoint,
+le manifeste précédent. **203 tests passent** ; notebook arrêté, aucun endpoint,
 jobs terminés, horaires désactivés.
 Voir [l'intégration](docs/median_production.md) et
 [la preuve AWS](docs/evidence/median_aws_integration.json).
@@ -37,7 +37,7 @@ ci-dessous précèdent la correction du split et de la baseline.
 Le workflow mensuel complet a réussi sans reprise, avec **v7**, **19 200 prévisions**
 et des quantiles **P10/P90** sur les 16 horizons. L’évaluation indépendante mesure
 une couverture empirique de **78,3 %**, pour 80 % nominal. Le HPO a terminé ses
-six essais sur J+1 ; son objectif est `valid_wape`. **188 tests locaux passent**, dont les contrôles des benchmarks, de l'intégration médiane et des erreurs d'ingestion/orchestration.
+six essais sur J+1 ; son objectif est `valid_wape`. **203 tests locaux passent**, dont les contrôles des benchmarks, de l'intégration médiane et des erreurs d'ingestion/orchestration.
 
 - [Rapport final PDF](output/pdf/rapport_final.pdf) et [version texte](docs/rapport_final.md).
 - [Diapositives éditables](docs/slides.pptx) et [PDF](output/pdf/slides.pdf).

@@ -100,6 +100,9 @@ plafond est 10 500 secondes ; le pipeline interne est arrêté après deux heure
 Depuis la correction locale du 29 novembre, une erreur d'attente ou une
 interruption Python demande aussi l'arrêt de l'exécution démarrée par ce pilote.
 Un échec de cette demande est journalisé sans masquer l'erreur initiale.
+Le Batch Transform applique la même protection en cas d'erreur réseau ou
+interruption Python pendant l'attente. Une lecture de statut indisponible
+n'empêche pas la tentative d'arrêt du job créé par cet appel.
 Cette protection demande un redéploiement du code (`make aws-workflows-up`) ;
 elle ne garantit pas le nettoyage après une destruction forcée du conteneur.
 En cas d'arrêt manuel du workflow, contrôler aussi les jobs imbriqués SageMaker
@@ -269,3 +272,23 @@ et `git diff --check` propre. Les alias PowerShell up/run/status/inference et
 hébergement pointent aussi vers le nouveau parcours ; PowerShell n'est pas
 installé sur ce poste, donc ce lanceur n'a pas été exécuté sous Windows.
 `aws-pipeline-down` reste un nettoyage de l'ancienne orchestration seulement.
+
+
+## Corrections complémentaires du 29 novembre (validation locale)
+
+Les prévisions et les métriques du dashboard sont désormais mises en cache
+ensemble à partir d'une seule lecture de `deployment/active.json`. Une publication
+concurrente ne mélange donc plus deux versions. Rafraîchir aussi le dashboard
+hébergé à la prochaine session pour appliquer cette modification.
+
+Le chargeur générique supprime les lignes dont la quantité obligatoire n'est pas
+numérique, au lieu de créer une vente nulle. Le replay Kinesis alternatif vérifie
+chaque réponse et réessaie uniquement les enregistrements refusés, au plus quatre
+appels. Un échec persistant lève une erreur sans avancer le checkpoint du lot.
+La reprise reste au moins une fois : les enregistrements déjà livrés dans un lot
+incomplet peuvent être renvoyés et nécessitent la déduplication aval.
+
+Ces corrections sont couvertes par la suite locale de 203 tests, sans service
+externe (`reports/review_followup_tests.xml`). Elles n'ont pas été redéployées
+ni testées en direct sur AWS. Le replay Kinesis alternatif exige sa propre mise
+à jour Lambda ; `make aws-workflows-up` ne le déploie pas.

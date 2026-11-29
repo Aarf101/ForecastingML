@@ -272,3 +272,37 @@ def test_brief_rejects_invented_claim_using_only_known_numbers(monkeypatch):
     facts[0] = 'Le WAPE de la série S01/I001 est 40.0%.'
     with pytest.raises(ValueError, match='non autorisée'):
         brief.validate_brief(json.dumps({'analyse': facts, 'actions': json.loads(inputs['actions_json'])[:2]}), brief.build_prompt(frame))
+
+
+def test_dashboard_forecast_and_metrics_share_one_manifest(monkeypatch):
+    """Une publication pendant la lecture ne mélange pas les versions."""
+    import ast
+    import io
+    from pathlib import Path
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from infra.sagemaker import lifecycle
+
+    path = Path(__file__).parents[1] / 'dashboards/streamlit/app.py'
+    tree = ast.parse(path.read_text())
+    functions = [node for node in tree.body if isinstance(node, ast.FunctionDef)
+                 and node.name == 'load_forecast']
+    for node in functions:
+        node.decorator_list = []
+    snapshot = Mock(side_effect=[
+        ({'forecast_key': 'forecast/old.parquet', 'metrics': {'test_wape': .42}}, 'old'),
+        ({'forecast_key': 'forecast/new.parquet', 'metrics': {'test_wape': .40}}, 'new'),
+    ])
+    monkeypatch.setattr(lifecycle, 'read_active', snapshot)
+    client = Mock()
+    buffer = io.BytesIO()
+    pd.DataFrame({'model_version': ['v7']}).to_parquet(buffer)
+    client.get_object.return_value = {'Body': io.BytesIO(buffer.getvalue())}
+    namespace = {'pd': pd, 'io': io, 'ROOT': path.parent, 'BUCKET': 'test',
+                 'SETTINGS': SimpleNamespace(s3_endpoint_url=''), '_s3': lambda: client}
+    exec(compile(ast.Module(body=functions, type_ignores=[]), str(path), 'exec'), namespace)
+    forecast, _, metrics = namespace['load_forecast']()
+    assert forecast.model_version.tolist() == ['v7']
+    assert metrics['test_wape'] == .42
+    assert snapshot.call_count == 1
+    assert client.get_object.call_args.kwargs['Key'] == 'forecast/old.parquet'

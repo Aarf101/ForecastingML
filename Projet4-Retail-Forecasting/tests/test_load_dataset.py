@@ -182,3 +182,12 @@ def test_constants_override_existing_column():
     out = load.normalize(_raw_m5_like(), constants={"category": "forced"})
     assert set(out.category) == {"forced"}
 
+
+
+@pytest.mark.parametrize('invalid', ['unavailable', '', 'NaN'])
+def test_invalid_numeric_target_is_dropped_without_inventing_zero(invalid):
+    frame = _raw_m5_like()
+    frame['Sales'] = [invalid, '0', '7']
+    out = load.normalize(frame)
+    assert out.units.tolist() == [0, 7]
+    assert str(out.date.min().date()) == '2024-01-02'
