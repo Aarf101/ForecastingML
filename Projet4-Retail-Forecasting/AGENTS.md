@@ -104,3 +104,7 @@ ne pas les présenter comme mesures sur les futures données réelles.
 Pièges : AWS_PROFILE vide est supprimé par config.py ; garder ce comportement.
 Kafka-python 3.x reçoit des bytes à décoder. La fin du lab ne remplace pas la
 vérification des jobs/instances/endpoints encore actifs.
+
+Glue peut omettre les valeurs CLI vides : les workflows passent __NONE__ pour
+MAPPING/SET/SALES_SOURCE absents ; les scripts les reconvertissent en chaîne vide.
+Ne pas réintroduire --SET ou --SALES_SOURCE avec une valeur vide dans les jobs.

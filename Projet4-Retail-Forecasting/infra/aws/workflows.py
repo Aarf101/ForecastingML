@@ -86,7 +86,7 @@ def csv_definition(mode, bundle_uri, bootstrap_uri, streaming_instance=None):
     lifecycle["Parameters"]["Environment"].update({
         "CURATED_PREFIX.$": curated, "MODEL_PROFILE": "median_calendar_real_v1"})
     # Les valeurs facultatives sont définies avant de lire les JSONPaths.
-    defaults = json.dumps({"mapping": "", "constants": ""})
+    defaults = json.dumps({"mapping": "__NONE__", "constants": "__NONE__"})
     replay = copy.deepcopy(lifecycle)
     del replay["End"]
     replay["ResultPath"] = None
@@ -136,7 +136,7 @@ def csv_definition(mode, bundle_uri, bootstrap_uri, streaming_instance=None):
         "RunETL": {"Type": "Task", "Resource": "arn:aws:states:::glue:startJobRun.sync",
             "Parameters": {"JobName": "retail-etl-raw-to-curated", "Arguments": {
                 "--BUCKET": bucket, "--HISTORY_SOURCE.$": history,
-                "--SALES_SOURCE": "", "--TARGET.$": curated}},
+                "--SALES_SOURCE": "__NONE__", "--TARGET.$": curated}},
             "ResultPath": None, "Next": "Lifecycle"},
         "Lifecycle": lifecycle}}
     if streaming_instance:

@@ -25,7 +25,7 @@ def test_csv_workflow_imports_isolated_history_without_streaming(mode):
     assert load['Arguments']['--SOURCE.$'] == '$.request.source'
     etl = states['RunETL']['Parameters']['Arguments']
     assert load['Arguments']['--TARGET.$'] == etl['--HISTORY_SOURCE.$']
-    assert etl['--SALES_SOURCE'] == ''
+    assert etl['--SALES_SOURCE'] == '__NONE__'
     assert f'real/{mode}/' in etl['--TARGET.$']
     assert '$$.Execution.Name' in etl['--TARGET.$']
     env = states['Lifecycle']['Parameters']['Environment']

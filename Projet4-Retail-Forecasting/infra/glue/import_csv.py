@@ -14,11 +14,23 @@ from pyspark.sql import functions as F
 
 def resolve_args(argv):
     """Résout les paramètres Glue sans dépendre de leur ordre d'injection."""
+    # Glue peut omettre le jeton vide après un paramètre optionnel.
+    # Une sentinelle non vide traverse son lanceur, puis redevient chaîne vide.
+    argv = list(argv)
+    optional_empty = ('MAPPING', 'SET')
+    for index, token in enumerate(argv):
+        if token in {"--" + name for name in optional_empty}:
+            if index + 1 == len(argv) or argv[index + 1].startswith("--"):
+                argv[index] = token + "=__NONE__"
     names = ["BUCKET", "SOURCE", "JOB_NAME"]
     for name in ("DATASET", "MAPPING", "SET", "TARGET"):
         if any(arg == "--" + name or arg.startswith("--" + name + "=") for arg in argv):
             names.append(name)
-    return getResolvedOptions(argv, names)
+    resolved = getResolvedOptions(argv, names)
+    for name in optional_empty:
+        if resolved.get(name) == "__NONE__":
+            resolved[name] = ""
+    return resolved
 
 
 args = resolve_args(sys.argv)
