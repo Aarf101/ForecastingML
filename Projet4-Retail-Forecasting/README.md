@@ -34,7 +34,8 @@ starts no data-processing jobs and leaves schedules disabled.
 
 3. Follow **ImportCSV → RunETL → Lifecycle**. Inside Lifecycle, inspect the
    SageMaker Pipeline for features, training, independent evaluation and the
-   WAPE gate. Only a successful full run publishes forecasts.
+   WAPE gate. Only a successful full run publishes forecasts, after output quality checks,
+   Athena KPIs and the optional AI report.
 4. For a later CSV, start **retail-csv-inference** with the same JSON structure.
    Supply updated historical data, including the past observations needed for
    lags; a file containing only the newest day is insufficient. This uses the
@@ -160,6 +161,65 @@ Arrêter aussi le notebook dashboard et tout endpoint optionnel. `make aws-inven
 affiche les ressources SageMaker ; `make kafka-status` affiche l'EC2 et Kafka.
 La connexion ajoutée est couverte hors ligne ; sa validation AWS avec votre CSV
 reste à effectuer.
+
+## Inférence quotidienne, qualité et rapports
+
+Après un premier entraînement réel **réussi**, `retail-csv-inference` utilise le
+modèle actif sans réentraînement. Fournir le CSV historique actualisé complet ;
+rejouer un CSV inchangé ne crée pas de nouvelles observations ni de nouvelles dates.
+
+Pour configurer le parcours quotidien Favorita avec Kafka/Firehose :
+
+```bash
+.venv/bin/python -m infra.aws.workflows up --with-streaming \
+  --daily-source s3://YOUR_BUCKET/uploads/train.csv \
+  --daily-mapping 'store_nbr=store_id,family=item_id,sales=units' \
+  --daily-streaming
+```
+
+Pour rafraîchir les workflows sans redémarrer une EC2 déjà préparée, remplacer
+`--with-streaming` par `--streaming-instance-id i-IDENTIFIANT_KAFKA`. Cette variante
+valide l'instance et ne lance aucun calcul ; le replay redémarrera l'EC2 si besoin.
+
+La préparation `--with-streaming` démarre l'EC2 Kafka (facturée). La règle EventBridge
+`retail-inference` vise désormais **retail-csv-inference**, avec cette source,
+ce mapping et `streaming: true`. Elle reste **DISABLED**. L'activer manuellement
+seulement après une exécution validée et avec un budget de lab suffisant.
+Sans `--daily-source`, un paramétrage CSV existant est conservé ; si aucun
+n'existe, aucune ancienne cible synthétique n'est conservée sur la règle quotidienne.
+
+Quand le replay retrouve une EC2 Kafka arrêtée, il la redémarre puis demande son
+arrêt après la tentative. Une instance déjà active reste active. Une instance
+terminée exige une nouvelle préparation. Un arrêt brutal du pilote exige un
+contrôle manuel des ressources.
+
+Dans `Lifecycle`, après Batch Transform et **avant** la publication atomique :
+
+1. Contrôles des 16 horizons par série, dates, nombres de lignes, valeurs finies,
+   non négatives, version unique et intervalles ; rapport S3
+   `quality/runs/<run_id>/quality.json`.
+2. Tables Athena isolées par run et deux KPI : ventes historiques sur 90 jours,
+   prévisions par magasin/horizon. Requêtes et résultats sous
+   `athena-results/runs/<run_id>/`, synthèse `reports/runs/<run_id>/athena.json`.
+3. Rapport IA **facultatif**, demandé par `"ai_report": true` dans le JSON.
+   Il invoque uniquement un endpoint SageMaker compatible déjà configuré avec
+   `LLM_ENDPOINT`. Aucun endpoint n'est créé automatiquement. Pour le quotidien,
+   ajouter `--daily-ai-report` lors de la préparation. Sans cette option, aucun
+   appel LLM n'est fait. Résultat : `reports/runs/<run_id>/brief.md`.
+4. Publication de `deployment/active.json` avec les clés de tous ces résultats.
+   Une erreur de qualité, Athena ou du rapport demandé conserve le lot précédent.
+
+Le dashboard lit le même manifeste et propose les contrôles/KPI/rapport en
+téléchargement. Il faut créer/démarrer son notebook séparément ; un run ne
+le démarre pas automatiquement et ne le laisse pas consommer des crédits à votre insu.
+Les métriques WAPE du rapport sont celles du test historique du modèle,
+**pas** une mesure de précision sur des ventes futures encore inconnues.
+
+Les nouveaux jobs autorisent 3 h d'entraînement, 4 h pour le Pipeline et 5 h pour
+le pilote Lifecycle (configurables dans `.env.example`). Cela corrige le plafond
+explicite d'une heure, sans accélérer le calcul ni garantir son coût final.
+Aucun nouveau run AWS n'a été lancé pour valider ces dernières connexions ;
+les tests hors ligne ne remplacent pas la validation réelle.
 
 ## Commandes conservées
 

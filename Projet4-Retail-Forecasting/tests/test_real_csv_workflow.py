@@ -68,6 +68,8 @@ def test_lifecycle_carries_real_snapshot_into_publication(monkeypatch, mode):
     monkeypatch.setattr(lifecycle, 'SETTINGS', replace(SETTINGS, curated_prefix=prefix))
     forecast = Mock(return_value={'curated_prefix': prefix})
     monkeypatch.setattr(lifecycle, 'run_forecast', forecast)
+    from infra.aws import inference_outputs
+    monkeypatch.setattr(inference_outputs, 'finalize_candidate', lambda s3, candidate: candidate)
     publish = Mock()
     monkeypatch.setattr(lifecycle, 'publish', publish)
     lifecycle.run(mode, 'evaluated' if mode == 'training' else None)
@@ -86,6 +88,8 @@ def test_daily_inference_reuses_active_snapshot_not_synthetic_history(monkeypatc
     forecast = Mock(return_value={})
     monkeypatch.setattr(lifecycle, 'run_forecast', forecast)
     monkeypatch.setattr(lifecycle, 'publish', Mock())
+    from infra.aws import inference_outputs
+    monkeypatch.setattr(inference_outputs, 'finalize_candidate', lambda s3, candidate: candidate)
     lifecycle.run('inference')
     assert forecast.call_args.kwargs['curated_prefix'] == prefix
 
@@ -175,7 +179,7 @@ def test_batch_default_history_follows_active_real_dataset(monkeypatch):
 
 
 
-@pytest.mark.parametrize("with_streaming", [False, True])
+@pytest.mark.parametrize("with_streaming", [False, True, "reuse"])
 def test_workflow_deployment_includes_csv_importer_and_both_csv_machines(monkeypatch, with_streaming):
     from types import SimpleNamespace
     from infra.aws import glue_jobs
@@ -184,6 +188,8 @@ def test_workflow_deployment_includes_csv_importer_and_both_csv_machines(monkeyp
     sfn.describe_state_machine.return_value = {}
     events = Mock()
     events.put_targets.return_value = {'FailedEntryCount': 0}
+    events.list_targets_by_rule.return_value = {'Targets': []}
+    events.remove_targets.return_value = {'FailedEntryCount': 0}
     clients = {'stepfunctions': sfn, 'events': events, 'sts': Mock(), 'glue': Mock()}
     clients['sts'].get_caller_identity.return_value = {'Account': '123456789012'}
     monkeypatch.setattr(boto3, 'client', lambda name, **kw: clients[name])
@@ -200,9 +206,15 @@ def test_workflow_deployment_includes_csv_importer_and_both_csv_machines(monkeyp
     monkeypatch.setattr(ec2_kafka, "up", provision)
     monkeypatch.setattr(ec2_kafka, "bootstrap", bootstrap)
     monkeypatch.setattr(ec2_kafka, "wait_kafka", Mock())
-    workflows.deploy(with_streaming=with_streaming)
-    assert provision.call_count == int(with_streaming)
-    assert bootstrap.call_count == int(with_streaming)
+    ec2 = Mock()
+    ec2.describe_instances.return_value = {"Reservations": [{"Instances": [{
+        "State": {"Name": "stopped"}, "Tags": [{"Key": "Name", "Value": "retail-kafka"}]}]}]}
+    monkeypatch.setattr(ec2_kafka, "_ec2", lambda: ec2)
+    workflows.deploy(with_streaming=with_streaming is True,
+                     streaming_instance_id="i-streaming" if with_streaming == "reuse" else None)
+    assert provision.call_count == int(with_streaming is True)
+    assert bootstrap.call_count == int(with_streaming is True)
+    ec2.start_instances.assert_not_called()
     loader.assert_called_once()
     arns = [call.kwargs['stateMachineArn'] for call in sfn.update_state_machine.call_args_list]
     assert len(arns) == 4

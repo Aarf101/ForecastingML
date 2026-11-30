@@ -132,7 +132,11 @@ def coordinate(instance_id, history, output):
     """Sur Processing : attend le replay SSM avant d'autoriser Glue à lire S3."""
     from infra.aws import ec2_kafka
 
-    ec2_kafka.wait_ssm(instance_id)
+    ec2 = ec2_kafka._ec2()
+    instance = ec2.describe_instances(InstanceIds=[instance_id])["Reservations"][0]["Instances"][0]
+    if not any(t["Key"] == "Name" and t["Value"] == "retail-kafka" for t in instance.get("Tags", [])):
+        raise ValueError("le replay ne peut piloter qu'une instance retail-kafka")
+    started_here = instance["State"]["Name"] == "stopped"
     command = shlex.join([
         "python3.11", "-m", "infra.aws.streaming_replay", "--worker",
         "--history", history, "--output", output])
@@ -141,7 +145,25 @@ def coordinate(instance_id, history, output):
         "S3_BUCKET=" + SETTINGS.bucket, "AWS_REGION=" + SETTINGS.region,
         "SAGEMAKER_ROLE_ARN=" + SETTINGS.role_arn, "S3_ENDPOINT_URL="])
     script = "set -eu\ncd /opt/retail\n" + environment + " " + command
-    print(ec2_kafka.run_script(instance_id, script, timeout=1000, label="Kafka → Firehose → S3"))
+    failed = False
+    try:
+        if started_here:
+            ec2.start_instances(InstanceIds=[instance_id])
+            ec2.get_waiter("instance_running").wait(InstanceIds=[instance_id])
+        ec2_kafka.wait_ssm(instance_id)
+        ec2_kafka.wait_kafka(instance_id)
+        print(ec2_kafka.run_script(instance_id, script, timeout=1000, label="Kafka → Firehose → S3"))
+    except BaseException:
+        failed = True
+        raise
+    finally:
+        if started_here:
+            try:
+                ec2.stop_instances(InstanceIds=[instance_id])
+            except Exception:
+                if not failed:
+                    raise
+                logger.exception("arrêt EC2 impossible après échec : %s", instance_id)
 
 
 def main(argv=None):

@@ -67,11 +67,20 @@ class Settings:
     curated_prefix: str = "curated/sales/"
     model_profile: str = "median_calendar_v1"
 
+    training_max_runtime_seconds: int = 10800
+    pipeline_timeout_seconds: int = 14400
+    lifecycle_max_runtime_seconds: int = 18000
+    generate_ai_report: bool = False
+
     @classmethod
     def load(cls, env: dict[str, str] | None = None) -> "Settings":
         _load_dotenv()
         e = os.environ if env is None else env
         return cls(
+            training_max_runtime_seconds=int(e.get("TRAINING_MAX_RUNTIME_SECONDS", "10800")),
+            pipeline_timeout_seconds=int(e.get("PIPELINE_TIMEOUT_SECONDS", "14400")),
+            lifecycle_max_runtime_seconds=int(e.get("LIFECYCLE_MAX_RUNTIME_SECONDS", "18000")),
+            generate_ai_report=e.get("GENERATE_AI_REPORT", "false").lower() == "true",
             curated_prefix=e.get("CURATED_PREFIX", "curated/sales/"),
             model_profile=e.get("MODEL_PROFILE", "median_calendar_v1"),
             region=e.get("AWS_REGION", "us-east-1"),

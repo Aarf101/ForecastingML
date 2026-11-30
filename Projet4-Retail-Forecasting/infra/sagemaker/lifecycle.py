@@ -18,8 +18,9 @@ HORIZONS = list(range(1, 17))
 logger = logging.getLogger(__name__)
 
 
-def wait_pipeline(sm, execution_arn, *, timeout=7200, poll=20):
+def wait_pipeline(sm, execution_arn, *, timeout=None, poll=20):
     """Attend son exécution et demande son arrêt si le pilote échoue."""
+    timeout = SETTINGS.pipeline_timeout_seconds if timeout is None else timeout
     deadline = time.monotonic() + timeout
     active = True
     try:
@@ -32,7 +33,7 @@ def wait_pipeline(sm, execution_arn, *, timeout=7200, poll=20):
             if not active:
                 raise RuntimeError(f"pipeline : {status}")
             if time.monotonic() > deadline:
-                raise TimeoutError("pipeline interrompu après deux heures")
+                raise TimeoutError(f"pipeline interrompu après {timeout} secondes")
             time.sleep(poll)
     except BaseException:
         if active:
@@ -98,7 +99,8 @@ def run_forecast(sm, s3, package_arn, run_id, *, curated_prefix=None):
     for field in ["test_rmsle", "test_coverage_80", "test_pinball_p10", "test_pinball_p90", "test_interval_width"]:
         if all(field in m for m in metadata["metrics"].values()):
             metrics[field] = sum(m[field] for m in metadata["metrics"].values()) / len(metadata["metrics"])
-    return {"curated_prefix": prefix, "metrics": metrics, "model_package_arn": package_arn, "forecast_key": key, "run_id": run_id,
+    return {"history_rows": len(sales), "origin_date": sales["date"].max().strftime("%Y-%m-%d"),
+            "curated_prefix": prefix, "metrics": metrics, "model_package_arn": package_arn, "forecast_key": key, "run_id": run_id,
             "model_data_url": container["ModelDataUrl"], "target": "observed_sales",
             "point_statistic": metadata.get("point_statistic", "mean"),
             "feature_profile": metadata.get("feature_profile", "legacy_l2"),
@@ -154,6 +156,9 @@ def run(mode, evaluated_execution=None):
         candidate = run_forecast(sm, s3, package_arn, run_id)
     else:
         candidate = run_forecast(sm, s3, package_arn, run_id, curated_prefix=prefix)
+    from infra.aws.inference_outputs import finalize_candidate
+    # Tous les résultats annexes sont liés au candidat ; rien ne relit le manifeste actif.
+    candidate = finalize_candidate(s3, candidate)
     # Historique borné : conserve le dernier manifeste, sans récursion infinie.
     prior = {k: v for k, v in previous.items() if k != "previous"} if previous else None
     publish(s3, candidate, prior, etag)

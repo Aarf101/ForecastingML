@@ -70,14 +70,16 @@ def _athena():
     return boto3.client("athena", **kwargs)
 
 
-def run_query(client, sql: str, label: str, wait: bool = True) -> list[tuple]:
+def run_query(client, sql: str, label: str, wait: bool = True, *, output_prefix=None, query_ids=None) -> list[tuple]:
     """Exécute une requête et renvoie les lignes (liste de tuples)."""
-    query_id = client.start_query_execution(
-        QueryString=sql,
-        QueryExecutionContext={"Database": DATABASE},
-        ResultConfiguration={"OutputLocation": f"s3://{SETTINGS.bucket}/{OUTPUT_PREFIX}"},
-        WorkGroup=WORKGROUP,
-    )["QueryExecutionId"]
+    request = {"QueryString": sql,
+        "ResultConfiguration": {"OutputLocation": f"s3://{SETTINGS.bucket}/{output_prefix or OUTPUT_PREFIX}"},
+        "WorkGroup": WORKGROUP}
+    if not sql.lstrip().upper().startswith("CREATE DATABASE"):
+        request["QueryExecutionContext"] = {"Database": DATABASE}
+    query_id = client.start_query_execution(**request)["QueryExecutionId"]
+    if query_ids is not None:
+        query_ids.append(query_id)
     if not wait:
         print(f"[athena] {label} lancé ({query_id})")
         return []
@@ -90,6 +92,8 @@ def run_query(client, sql: str, label: str, wait: bool = True) -> list[tuple]:
             break
         time.sleep(1)
     if state != "SUCCEEDED":
+        if state not in {"FAILED", "CANCELLED"}:
+            client.stop_query_execution(QueryExecutionId=query_id)
         reason = client.get_query_execution(QueryExecutionId=query_id)["QueryExecution"][
             "Status"
         ].get("StateChangeReason", "")
@@ -120,6 +124,36 @@ def active_history_ddl(active):
         f"s3://{SETTINGS.bucket}/curated/sales/", f"s3://{SETTINGS.bucket}/{safe_prefix}") for sql in DDL]
     updates = [f"ALTER TABLE {DATABASE}.curated_sales_real SET LOCATION 's3://{SETTINGS.bucket}/{safe_prefix}'"]
     return statements, updates
+
+
+def refresh_snapshot(client, candidate):
+    """Crée des tables et KPI immuables pour le candidat, avant sa publication."""
+    import re
+
+    run_id = candidate["run_id"]
+    if not re.fullmatch(r"[a-f0-9]{32}", run_id):
+        raise ValueError("identifiant de candidat invalide pour Athena")
+    prefix = candidate["curated_prefix"]
+    if "'" in prefix or not prefix.endswith("/") or not prefix.startswith(("real/", "curated/")):
+        raise ValueError("préfixe historique invalide pour Athena")
+    history = f"{DATABASE}.history_{run_id}"
+    forecast = f"{DATABASE}.forecast_{run_id}"
+    statements = [DDL[0],
+        DDL[1].replace(f"{DATABASE}.curated_sales", history).replace("units INT,",
+            "units FLOAT," if prefix.startswith("real/") else "units INT,").replace(
+            f"s3://{SETTINGS.bucket}/curated/sales/", f"s3://{SETTINGS.bucket}/{prefix}"),
+        DDL[2].replace(f"{DATABASE}.forecast_runs", forecast).replace(
+            f"s3://{SETTINGS.bucket}/forecast/runs/", f"s3://{SETTINGS.bucket}/forecast/runs/{run_id}/")]
+    query_ids = []
+    output = f"athena-results/runs/{run_id}/"
+    for index, sql in enumerate(statements):
+        run_query(client, sql, f"snapshot DDL {index}", output_prefix=output, query_ids=query_ids)
+    results = {}
+    for name, sql in KPI.items():
+        sql = sql.replace(f"{DATABASE}.curated_sales", history).replace(f"{DATABASE}.forecast_active", forecast)
+        results[name] = run_query(client, sql, name, output_prefix=output, query_ids=query_ids)
+    return {"history_table": history, "forecast_table": forecast,
+            "query_ids": query_ids, "output_prefix": output, "results": results}
 
 
 def main(argv: list[str] | None = None) -> int:

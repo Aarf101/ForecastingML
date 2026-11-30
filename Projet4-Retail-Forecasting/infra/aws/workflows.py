@@ -29,7 +29,7 @@ def definition(mode, bundle_uri, bootstrap_uri):
     """Le job Processing attend les jobs imbriqués et échoue avec eux."""
     processing = {
         'Type': 'Task', 'Resource': 'arn:aws:states:::sagemaker:createProcessingJob.sync',
-        'TimeoutSeconds': 10800,
+        'TimeoutSeconds': SETTINGS.lifecycle_max_runtime_seconds + 300,
         'Parameters': {
             'ProcessingJobName.$': "States.Format('retail-lifecycle-{}', States.UUID())",
             'RoleArn': SETTINGS.role_arn,
@@ -39,10 +39,13 @@ def definition(mode, bundle_uri, bootstrap_uri):
             'Environment': {'S3_BUCKET': SETTINGS.bucket, 'AWS_REGION': SETTINGS.region,
                 'SAGEMAKER_ROLE_ARN': SETTINGS.role_arn,
                 'WAPE_THRESHOLD': str(SETTINGS.wape_threshold), 'S3_ENDPOINT_URL': '',
-                'MODEL_PROFILE': SETTINGS.model_profile},
+                'MODEL_PROFILE': SETTINGS.model_profile,
+                'TRAINING_MAX_RUNTIME_SECONDS': str(SETTINGS.training_max_runtime_seconds),
+                'PIPELINE_TIMEOUT_SECONDS': str(SETTINGS.pipeline_timeout_seconds),
+                'LLM_PROVIDER': 'sagemaker', 'LLM_ENDPOINT': SETTINGS.llm_endpoint},
             'ProcessingResources': {'ClusterConfig': {'InstanceCount': 1,
                 'InstanceType': 'ml.m5.large', 'VolumeSizeInGB': 30}},
-            'StoppingCondition': {'MaxRuntimeInSeconds': 10500},
+            'StoppingCondition': {'MaxRuntimeInSeconds': SETTINGS.lifecycle_max_runtime_seconds},
             'ProcessingInputs': [
                 {'InputName': name, 'S3Input': {'S3Uri': uri,
                  'LocalPath': f'/opt/ml/processing/input/{name}', 'S3DataType': 'S3Prefix',
@@ -50,7 +53,7 @@ def definition(mode, bundle_uri, bootstrap_uri):
                 for name, uri in [('bundle', bundle_uri), ('script', bootstrap_uri)]],
         }, 'End': True,
     }
-    workflow = {'StartAt': 'CheckETL', 'TimeoutSeconds': 12000, 'States': {
+    workflow = {'StartAt': 'CheckETL', 'TimeoutSeconds': SETTINGS.lifecycle_max_runtime_seconds + 3600, 'States': {
         'CheckETL': {'Type': 'Choice', 'Choices': [
             {'And': [{'Variable': '$.skip_etl', 'IsPresent': True},
                      {'Variable': '$.skip_etl', 'BooleanEquals': True}], 'Next': 'Lifecycle'}],
@@ -84,9 +87,10 @@ def csv_definition(mode, bundle_uri, bootstrap_uri, streaming_instance=None):
     history = "States.Format('s3://" + bucket + "/" + prefix + "/raw/historique/', $$.Execution.Name)"
     lifecycle = copy.deepcopy(definition(mode, bundle_uri, bootstrap_uri)["States"]["Lifecycle"])
     lifecycle["Parameters"]["Environment"].update({
-        "CURATED_PREFIX.$": curated, "MODEL_PROFILE": "median_calendar_real_v1"})
+        "CURATED_PREFIX.$": curated, "MODEL_PROFILE": "median_calendar_real_v1",
+        "GENERATE_AI_REPORT.$": "States.Format('{}', $.request.ai_report)"})
     # Les valeurs facultatives sont définies avant de lire les JSONPaths.
-    defaults = json.dumps({"mapping": "__NONE__", "constants": "__NONE__"})
+    defaults = json.dumps({"mapping": "__NONE__", "constants": "__NONE__", "ai_report": False})
     replay = copy.deepcopy(lifecycle)
     del replay["End"]
     replay["ResultPath"] = None
@@ -100,13 +104,14 @@ def csv_definition(mode, bundle_uri, bootstrap_uri, streaming_instance=None):
         "States.Array('streaming', '--instance-id', '" + (streaming_instance or "unconfigured")
         + "', '--history', " + history + ", '--output', " + sales + ")")
     replay["Parameters"]["Environment"].pop("CURATED_PREFIX.$")
+    replay["Parameters"]["Environment"].pop("GENERATE_AI_REPORT.$")
     replay["Next"] = "StreamingETL"
     streaming_etl = {"Type": "Task", "Resource": "arn:aws:states:::glue:startJobRun.sync",
         "Parameters": {"JobName": "retail-etl-raw-to-curated", "Arguments": {
             "--BUCKET": bucket, "--HISTORY_SOURCE.$": history,
             "--SALES_SOURCE.$": "States.Format('s3://" + bucket + "/real/" + mode + "/{}/raw/sales/', $$.Execution.Name)",
             "--TARGET.$": curated}}, "ResultPath": None, "Next": "Lifecycle"}
-    graph = {"StartAt": "CheckSource", "TimeoutSeconds": 14000, "States": {
+    graph = {"StartAt": "CheckSource", "TimeoutSeconds": SETTINGS.lifecycle_max_runtime_seconds + 5400, "States": {
         "CheckSource": {"Type": "Choice", "Choices": [{"And": [
             {"Variable": "$.source", "IsPresent": True},
             {"Variable": "$.source", "IsString": True},
@@ -147,14 +152,44 @@ def csv_definition(mode, bundle_uri, bootstrap_uri, streaming_instance=None):
     return graph
 
 
-def deploy(with_streaming=False):
+def configure_daily_inference(events, account, source, mapping="", constants="", *, streaming=False, ai_report=False):
+    """Configure le vrai parcours quotidien ; la règle reste toujours désactivée."""
+    if not source.startswith(f"s3://{SETTINGS.bucket}/uploads/"):
+        raise ValueError("la source quotidienne doit être sous uploads/ dans le bucket du projet")
+    arn = f"arn:aws:states:{SETTINGS.region}:{account}:stateMachine:retail-csv-inference"
+    payload = {"source": source, "mapping": mapping or "__NONE__",
+               "constants": constants or "__NONE__", "streaming": streaming, "ai_report": ai_report}
+    events.put_rule(Name="retail-inference", ScheduleExpression="cron(0 4 * * ? *)", State="DISABLED")
+    response = events.put_targets(Rule="retail-inference", Targets=[{
+        "Id": "retail-inference", "Arn": arn, "RoleArn": SETTINGS.role_arn,
+        "Input": json.dumps(payload)}])
+    if response.get("FailedEntryCount"):
+        raise RuntimeError(response)
+    print(f"[daily] retail-csv-inference ← {source} ; horaire désactivé")
+
+
+def deploy(with_streaming=False, daily_source=None, daily_mapping="", daily_constants="",
+           daily_streaming=False, daily_ai_report=False, streaming_instance_id=None):
     """Réutilise LabRole ; EC2 est préparée seulement sur demande explicite."""
     import boto3
     from infra.aws.glue_jobs import deploy_glue_job, deploy_loader_job
 
     if not SETTINGS.role_arn or not SETTINGS.bucket or SETTINGS.s3_endpoint_url:
         raise ValueError('configurer le bucket AWS, LabRole et S3_ENDPOINT_URL vide')
-    streaming_instance = None
+    if daily_source and not daily_source.startswith(f"s3://{SETTINGS.bucket}/uploads/"):
+        raise ValueError("source quotidienne attendue sous uploads/ dans le bucket du projet")
+    if with_streaming and streaming_instance_id:
+        raise ValueError("choisir --with-streaming ou --streaming-instance-id")
+    if daily_streaming and not (with_streaming or streaming_instance_id):
+        raise ValueError("--daily-streaming nécessite une instance Kafka configurée")
+    streaming_instance = streaming_instance_id
+    if streaming_instance_id:
+        from infra.aws import ec2_kafka
+        instance = ec2_kafka._ec2().describe_instances(InstanceIds=[streaming_instance_id])["Reservations"][0]["Instances"][0]
+        if instance["State"]["Name"] not in {"running", "stopped"} or not any(
+            t["Key"] == "Name" and t["Value"] == "retail-kafka" for t in instance.get("Tags", [])
+        ):
+            raise ValueError("instance retail-kafka existante, running ou stopped, requise")
     if with_streaming:
         from infra.aws import ec2_kafka
         info = ec2_kafka.up()
@@ -172,6 +207,10 @@ def deploy(with_streaming=False):
     deploy_loader_job(clients, SETTINGS.role_arn)
     sfn = boto3.client('stepfunctions', region_name=SETTINGS.region)
     events = boto3.client('events', region_name=SETTINGS.region)
+    try:
+        existing_targets = events.list_targets_by_rule(Rule="retail-inference").get("Targets", [])
+    except events.exceptions.ResourceNotFoundException:
+        existing_targets = []
     try:
         events.disable_rule(Name='retail-forecast-daily')
     except events.exceptions.ResourceNotFoundException:
@@ -211,6 +250,21 @@ def deploy(with_streaming=False):
             sfn.update_state_machine(stateMachineArn=arn, definition=body, roleArn=SETTINGS.role_arn)
         print(f"{name}: {arn} ; exécution manuelle avec source S3")
 
+    if daily_source:
+        configure_daily_inference(events, account, daily_source, daily_mapping, daily_constants,
+                                  streaming=daily_streaming, ai_report=daily_ai_report)
+    else:
+        previous = next((json.loads(t.get("Input", "{}")) for t in existing_targets
+                         if t.get("Arn", "").endswith(":retail-csv-inference")), {})
+        if previous.get("source"):
+            configure_daily_inference(events, account, **previous)
+        else:
+            # Ne jamais laisser la règle quotidienne viser l'ancien historique synthétique.
+            removed = events.remove_targets(Rule="retail-inference", Ids=["retail-inference"])
+            if removed.get("FailedEntryCount"):
+                raise RuntimeError(removed)
+            print("[daily] désactivé, sans cible : configurer --daily-source et --daily-mapping")
+
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
@@ -219,9 +273,18 @@ def main(argv=None):
     parser.add_argument("--wait", action="store_true", help="attendre le résultat du workflow")
     parser.add_argument("--with-streaming", action="store_true",
                         help="préparer Kafka EC2 et connecter le replay console (EC2 facturée)")
+    parser.add_argument("--streaming-instance-id", help="réutiliser Kafka déjà préparé, sans démarrer EC2")
+    parser.add_argument("--daily-source", help="CSV S3 actualisé utilisé par l'horaire quotidien désactivé")
+    parser.add_argument("--daily-mapping", default="")
+    parser.add_argument("--daily-constants", default="")
+    parser.add_argument("--daily-streaming", action="store_true")
+    parser.add_argument("--daily-ai-report", action="store_true")
     args = parser.parse_args(argv)
     if args.action == 'up':
-        deploy(with_streaming=args.with_streaming)
+        deploy(with_streaming=args.with_streaming, daily_source=args.daily_source,
+               daily_mapping=args.daily_mapping, daily_constants=args.daily_constants,
+               daily_streaming=args.daily_streaming, daily_ai_report=args.daily_ai_report,
+               streaming_instance_id=args.streaming_instance_id)
     elif args.action in ['run', 'status']:
         import boto3
         session = boto3.Session(profile_name=SETTINGS.profile or None, region_name=SETTINGS.region)
@@ -233,7 +296,7 @@ def main(argv=None):
             print(execution, flush=True)
             if args.wait:
                 import time
-                deadline = time.monotonic() + 12100
+                deadline = time.monotonic() + SETTINGS.lifecycle_max_runtime_seconds + 5500
                 while True:
                     result = client.describe_execution(executionArn=execution)
                     if result['status'] != 'RUNNING':

@@ -46,6 +46,7 @@ embarqué dans les artefacts, pas un doublon de dépendances de développement.
 - `infra/aws/resources.py`, `dashboard_host.py` : bucket/inventaire et notebook dashboard.
 - `infra/sagemaker/` : empaquetage, Pipeline, train, évaluation, cycle de publication,
   registre, reprise contrôlée, serving, endpoint et HPO. Aucun second parcours de promotion.
+- `infra/aws/inference_outputs.py` : qualité persistante, Athena par candidat, rapport IA optionnel avant publication.
 - `infra/athena/setup.py`, `dashboards/streamlit/app.py` : KPI et interface du lot actif.
 - `docs/learner_lab_workflows.md` : guide opérationnel, limites et preuves historiques.
 
@@ -94,7 +95,9 @@ SageMaker si Bedrock est inaccessible ; Ollama est le backend local historique.
 Dernière validation AWS historique : v8 médian, WAPE 0,404595, 19 200 sorties,
 ancien dataset synthétique ; notebook arrêté et horaires désactivés à ce contrôle.
 Voir docs/evidence/median_aws_integration.json. Ne pas affirmer un état AWS courant
-sans contrôle. Aucun dataset CSV réel n'a été fourni ni validé en AWS à ce stade.
+sans contrôle. Favorita réel a été importé/rejoué (Kafka/Firehose)/nettoyé le 30 novembre ;
+entraînement interrompu sur demande, aucune publication réelle active.
+La nouvelle finalisation qualité/Athena/rapport n'est pas encore validée en AWS.
 
 Les anciens lanceurs Kinesis, orchestrateur Lambda/gate, bootstrap monolithiques,
 CloudFormation alternatif et expériences Chronos/médiane terminées ont été retirés.
@@ -108,3 +111,13 @@ vérification des jobs/instances/endpoints encore actifs.
 Glue peut omettre les valeurs CLI vides : les workflows passent __NONE__ pour
 MAPPING/SET/SALES_SOURCE absents ; les scripts les reconvertissent en chaîne vide.
 Ne pas réintroduire --SET ou --SALES_SOURCE avec une valeur vide dans les jobs.
+
+Inférence complète : finalisation avant CAS du manifeste, qualité JSON sous
+quality/runs/, Athena et rapport facultatif sous reports/runs/. Le rapport exige
+ai_report=true et un endpoint LLM SageMaker existant ; jamais créé implicitement.
+EventBridge quotidien configurable sur retail-csv-inference (--daily-source,
+--daily-mapping, --daily-streaming), toujours désactivé au déploiement. Les anciens
+inputs synthétiques ne restent pas sur cette règle. EC2 redémarrée par le replay
+uniquement si arrêtée, puis arrêtée si ce replay l'avait démarrée.
+Limites configurables TRAINING_MAX_RUNTIME_SECONDS=10800,
+PIPELINE_TIMEOUT_SECONDS=14400, LIFECYCLE_MAX_RUNTIME_SECONDS=18000.

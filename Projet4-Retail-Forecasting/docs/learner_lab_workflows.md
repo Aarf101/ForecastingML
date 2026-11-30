@@ -125,3 +125,23 @@ inventé. Le flux n'est pas une source temps réel externe. Les topics et stream
 temporaires sont nettoyés ; l'EC2 doit être terminée après démonstration. En cas
 d'arrêt brutal, contrôler aussi les streams `retail-replay-*`. Cette connexion
 n'a pas encore été exécutée dans AWS ; les preuves historiques ne la valident pas.
+
+## Finalisation de l'inférence
+
+Le pilote exécute désormais, avant la publication : contrôles de sorties et
+rapport qualité persistant → KPI Athena du candidat → rapport SageMaker optionnel.
+Les tables et rapports sont propres au run ; aucune branche ne relit un manifeste
+actif potentiellement modifié. Le dashboard expose les artefacts du même instantané.
+Les erreurs d'une branche requise empêchent le changement de `active.json`.
+
+La règle quotidienne peut être configurée sur `retail-csv-inference` avec
+`--daily-source`, `--daily-mapping` et `--daily-streaming` (voir README). Elle reste
+désactivée. Le CSV doit être actualisé par l'utilisateur ; l'orchestration ne peut
+inventer de nouvelles ventes. Les limites 3 h/4 h/5 h des nouveaux jobs sont
+indépendantes des limites par défaut du service AWS.
+
+Vérification du 30 novembre : import réel Favorita, replay Kafka/Firehose et ETL
+terminés dans le lab, préparation des features réussie, entraînement interrompu
+sur demande avant achèvement. Aucun manifeste réel actif dans le nouveau bucket.
+La finalisation complète, Athena/rapport et l'inférence réelle restent à valider
+après déploiement de ces changements ; ne pas les déclarer validés en AWS.

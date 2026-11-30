@@ -46,14 +46,17 @@ def load_forecast() -> tuple[pd.DataFrame, str, dict]:
             )["Body"].read()
             frame = pd.read_parquet(io.BytesIO(body))
             frame.attrs["curated_prefix"] = active.get("curated_prefix", "curated/sales/")
+            frame.attrs["run_artifacts"] = {"Contrôles qualité": active.get("quality_key"),
+                "KPI Athena": active.get("kpi_key"),
+                "Rapport IA": active.get("ai_report", {}).get("key")}
             return frame, f"s3://{BUCKET}", active.get("metrics", {})
         except Exception as exc:
             st.error(f"Prévisions actives AWS indisponibles ({type(exc).__name__}). "
-                     "Terminer retail-training avant de consulter le dashboard.")
+                     "Terminer retail-csv-training avant de consulter le dashboard.")
             st.stop()
     if local.exists():
         return pd.read_parquet(local), "local", load_metrics()
-    st.error("Aucune prévision trouvée : lancer `make sagemaker-transform`.")
+    st.error("Aucune prévision trouvée : terminer un workflow de prévision.")
     st.stop()
 
 
@@ -257,3 +260,16 @@ with st.expander("Télécharger les prévisions (CSV)"):
         file_name="forecast.csv",
         mime="text/csv",
     )
+
+
+if forecast.attrs.get("run_artifacts"):
+    with st.expander("Contrôles et rapports du lot actif"):
+        for label, key in forecast.attrs["run_artifacts"].items():
+            if not key:
+                continue
+            try:
+                data = _s3().get_object(Bucket=BUCKET, Key=key)["Body"].read()
+                st.download_button(label, data, file_name=key.rsplit("/", 1)[-1],
+                                   mime="text/markdown" if key.endswith(".md") else "application/json")
+            except Exception as exc:
+                st.warning(f"{label} indisponible ({type(exc).__name__}).")
