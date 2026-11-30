@@ -1,4 +1,4 @@
-"""Deux workflows Learner Lab : entraînement mensuel et prévision quotidienne."""
+"""Workflows Learner Lab : CSV et replay Kafka, entraînement et inférence."""
 
 import argparse
 import hashlib
@@ -74,8 +74,8 @@ def definition(mode, bundle_uri, bootstrap_uri):
     return workflow
 
 
-def csv_definition(mode, bundle_uri, bootstrap_uri):
-    """Relie un CSV réel à un instantané isolé, sans service de streaming."""
+def csv_definition(mode, bundle_uri, bootstrap_uri, streaming_instance=None):
+    """Relie un CSV réel aux deux entrées du schéma, dans un instantané isolé."""
     import copy
 
     bucket = SETTINGS.bucket
@@ -87,14 +87,33 @@ def csv_definition(mode, bundle_uri, bootstrap_uri):
         "CURATED_PREFIX.$": curated, "MODEL_PROFILE": "median_calendar_real_v1"})
     # Les valeurs facultatives sont définies avant de lire les JSONPaths.
     defaults = json.dumps({"mapping": "", "constants": ""})
-    return {"StartAt": "CheckSource", "TimeoutSeconds": 12000, "States": {
+    replay = copy.deepcopy(lifecycle)
+    del replay["End"]
+    replay["ResultPath"] = None
+    replay["TimeoutSeconds"] = 1800
+    replay["Parameters"]["StoppingCondition"] = {"MaxRuntimeInSeconds": 1700}
+    replay["Parameters"]["ProcessingJobName.$"] = "States.Format('retail-replay-{}', States.UUID())"
+    spec = replay["Parameters"]["AppSpecification"]
+    del spec["ContainerArguments"]
+    sales = "States.Format('real/" + mode + "/{}/raw/sales/', $$.Execution.Name)"
+    spec["ContainerArguments.$"] = (
+        "States.Array('streaming', '--instance-id', '" + (streaming_instance or "unconfigured")
+        + "', '--history', " + history + ", '--output', " + sales + ")")
+    replay["Parameters"]["Environment"].pop("CURATED_PREFIX.$")
+    replay["Next"] = "StreamingETL"
+    streaming_etl = {"Type": "Task", "Resource": "arn:aws:states:::glue:startJobRun.sync",
+        "Parameters": {"JobName": "retail-etl-raw-to-curated", "Arguments": {
+            "--BUCKET": bucket, "--HISTORY_SOURCE.$": history,
+            "--SALES_SOURCE.$": "States.Format('s3://" + bucket + "/real/" + mode + "/{}/raw/sales/', $$.Execution.Name)",
+            "--TARGET.$": curated}}, "ResultPath": None, "Next": "Lifecycle"}
+    graph = {"StartAt": "CheckSource", "TimeoutSeconds": 14000, "States": {
         "CheckSource": {"Type": "Choice", "Choices": [{"And": [
             {"Variable": "$.source", "IsPresent": True},
             {"Variable": "$.source", "IsString": True},
             {"Variable": "$.source", "StringMatches": f"s3://{bucket}/uploads/*"}],
             "Next": "Defaults"}], "Default": "InvalidSource"},
         "InvalidSource": {"Type": "Fail", "Error": "InvalidSource",
-                          "Cause": "Uploader le CSV sous uploads/ puis fournir source: s3://bucket/uploads/fichier.csv"},
+                          "Cause": f"source doit commencer par s3://{bucket}/uploads/ (URI S3 au premier niveau du JSON)"},
         "Defaults": {"Type": "Pass", "Result": json.loads(defaults),
                      "ResultPath": "$.defaults", "Next": "ConfigureImport"},
         "ConfigureImport": {"Type": "Pass", "Parameters": {
@@ -104,22 +123,44 @@ def csv_definition(mode, bundle_uri, bootstrap_uri):
                 "--BUCKET": bucket, "--SOURCE.$": "$.request.source",
                 "--MAPPING.$": "$.request.mapping", "--SET.$": "$.request.constants",
                 "--TARGET.$": history}},
-            "ResultPath": None, "Next": "RunETL"},
+            "ResultPath": None, "Next": "CheckStreaming"},
+        "CheckStreaming": {"Type": "Choice", "Choices": [{"And": [
+            {"Variable": "$.request.streaming", "IsPresent": True},
+            {"Variable": "$.request.streaming", "BooleanEquals": True}],
+            "Next": "ReplayKafka" if streaming_instance else "StreamingNotConfigured"}],
+            "Default": "RunETL"},
+        "StreamingNotConfigured": {"Type": "Fail", "Error": "StreamingNotConfigured",
+            "Cause": "Déployer avec python -m infra.aws.workflows up --with-streaming"},
+        "ReplayKafka": replay,
+        "StreamingETL": streaming_etl,
         "RunETL": {"Type": "Task", "Resource": "arn:aws:states:::glue:startJobRun.sync",
             "Parameters": {"JobName": "retail-etl-raw-to-curated", "Arguments": {
                 "--BUCKET": bucket, "--HISTORY_SOURCE.$": history,
                 "--SALES_SOURCE": "", "--TARGET.$": curated}},
             "ResultPath": None, "Next": "Lifecycle"},
         "Lifecycle": lifecycle}}
+    if streaming_instance:
+        del graph["States"]["StreamingNotConfigured"]
+    else:
+        del graph["States"]["ReplayKafka"]
+        del graph["States"]["StreamingETL"]
+    return graph
 
 
-def deploy():
-    """Réutilise LabRole ; ne crée aucun rôle IAM ni job de calcul."""
+def deploy(with_streaming=False):
+    """Réutilise LabRole ; EC2 est préparée seulement sur demande explicite."""
     import boto3
     from infra.aws.glue_jobs import deploy_glue_job, deploy_loader_job
 
     if not SETTINGS.role_arn or not SETTINGS.bucket or SETTINGS.s3_endpoint_url:
         raise ValueError('configurer le bucket AWS, LabRole et S3_ENDPOINT_URL vide')
+    streaming_instance = None
+    if with_streaming:
+        from infra.aws import ec2_kafka
+        info = ec2_kafka.up()
+        streaming_instance = info["instance_id"]
+        ec2_kafka.bootstrap(streaming_instance, SETTINGS.bucket)
+        ec2_kafka.wait_kafka(streaming_instance)
     s3 = s3_client()
     payload = bundle()
     prefix = f'code/lifecycle/{hashlib.sha256(payload).hexdigest()}'
@@ -161,7 +202,7 @@ def deploy():
         name = f"retail-csv-{mode}"
         arn = f"arn:aws:states:{SETTINGS.region}:{account}:stateMachine:{name}"
         body = json.dumps(csv_definition(mode, f's3://{SETTINGS.bucket}/{prefix}/runtime.tar.gz',
-                                         f's3://{SETTINGS.bucket}/{prefix}/bootstrap.py'))
+                                         f's3://{SETTINGS.bucket}/{prefix}/bootstrap.py', streaming_instance))
         try:
             sfn.describe_state_machine(stateMachineArn=arn)
         except sfn.exceptions.StateMachineDoesNotExist:
@@ -176,9 +217,11 @@ def main(argv=None):
     parser.add_argument('action', choices=['print', 'up', 'run', 'status'])
     parser.add_argument("--mode", choices=["training", "inference"], default="training")
     parser.add_argument("--wait", action="store_true", help="attendre le résultat du workflow")
+    parser.add_argument("--with-streaming", action="store_true",
+                        help="préparer Kafka EC2 et connecter le replay console (EC2 facturée)")
     args = parser.parse_args(argv)
     if args.action == 'up':
-        deploy()
+        deploy(with_streaming=args.with_streaming)
     elif args.action in ['run', 'status']:
         import boto3
         session = boto3.Session(profile_name=SETTINGS.profile or None, region_name=SETTINGS.region)

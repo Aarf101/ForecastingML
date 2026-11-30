@@ -19,7 +19,7 @@ les fichiers ; n'ouvrir ensuite que ceux qui concernent la tâche.
 | `make athena` / `make brief` | KPI / rapport LLM optionnel |
 | `make sagemaker-tune` | HPO optionnel, aucune promotion automatique |
 | `make sagemaker-deploy[-invoke\|-down]` | endpoint optionnel |
-| `make test` | 264 tests hors ligne ; installer .[dev,llm] |
+| `make test` | tests hors ligne ; installer .[dev,llm] |
 | `make diagram` / `make slides` / `make report-final` | livrables, installer .[docs] |
 | `make up/down`, `produce/consume`, `e2e`, `etl`, `data`, `train-quick` | développement local uniquement |
 
@@ -42,6 +42,7 @@ embarqué dans les artefacts, pas un doublon de dépendances de développement.
 - `infra/aws/workflows.py` : unique orchestrateur maintenu et archive en liste blanche.
 - `infra/aws/glue_jobs.py`, `infra/glue/` : import CSV et ETL.
 - `infra/aws/ec2_kafka.py`, `firehose_direct.py` : streaming ; bootstrap partagé avec workflows.
+- `infra/aws/streaming_replay.py` : replay du dernier jour réel, preuve Firehose S3 avant Glue.
 - `infra/aws/resources.py`, `dashboard_host.py` : bucket/inventaire et notebook dashboard.
 - `infra/sagemaker/` : empaquetage, Pipeline, train, évaluation, cycle de publication,
   registre, reprise contrôlée, serving, endpoint et HPO. Aucun second parcours de promotion.
@@ -68,9 +69,15 @@ fériés du simulateur). Les profils `median_calendar_v1` et `legacy_l2` sont
 conservés pour relire les anciens artefacts, pas comme parcours concurrents.
 
 CSV → ImportCSV → RunETL → Lifecycle. Chaque exécution écrit dans
-`real/<mode>/<nom-exécution>/`, sans Firehose, et transmet ce préfixe au Pipeline
+`real/<mode>/<nom-exécution>/` et transmet ce préfixe au Pipeline
 et au Batch Transform. L'inférence CSV exige un modèle réel déjà actif et un
 historique suffisant ; les quatre champs obligatoires sont date/store/item/units.
+Déployer avec `python -m infra.aws.workflows up --with-streaming` pour préparer
+Kafka EC2, puis `streaming: true` dans le JSON console : ImportCSV → ReplayKafka
+→ StreamingETL → Lifecycle. Firehose par run, livraison isolée vérifiée en S3,
+preuve `proof/streaming.json`. Dernier jour observé rejoué, pas de nouvelles ventes.
+Stream/topic temporaires nettoyés ; EC2 à terminer après démo. Aucun nouveau
+test AWS pour cette connexion à ce stade.
 Les replays identiques passent ; des dernières versions contradictoires sont
 refusées avant écriture. Les quantités décimales réelles sont conservées.
 

@@ -175,7 +175,8 @@ def test_batch_default_history_follows_active_real_dataset(monkeypatch):
 
 
 
-def test_workflow_deployment_includes_csv_importer_and_both_csv_machines(monkeypatch):
+@pytest.mark.parametrize("with_streaming", [False, True])
+def test_workflow_deployment_includes_csv_importer_and_both_csv_machines(monkeypatch, with_streaming):
     from types import SimpleNamespace
     from infra.aws import glue_jobs
     import boto3
@@ -193,7 +194,15 @@ def test_workflow_deployment_includes_csv_importer_and_both_csv_machines(monkeyp
                         role_arn='arn:aws:iam::123456789012:role/LabRole', s3_endpoint_url=''))
     monkeypatch.setattr(workflows, 's3_client', Mock())
     monkeypatch.setattr(workflows, 'bundle', lambda: b'runtime')
-    workflows.deploy()
+    from infra.aws import ec2_kafka
+    provision = Mock(return_value={"instance_id": "i-streaming"})
+    bootstrap = Mock()
+    monkeypatch.setattr(ec2_kafka, "up", provision)
+    monkeypatch.setattr(ec2_kafka, "bootstrap", bootstrap)
+    monkeypatch.setattr(ec2_kafka, "wait_kafka", Mock())
+    workflows.deploy(with_streaming=with_streaming)
+    assert provision.call_count == int(with_streaming)
+    assert bootstrap.call_count == int(with_streaming)
     loader.assert_called_once()
     arns = [call.kwargs['stateMachineArn'] for call in sfn.update_state_machine.call_args_list]
     assert len(arns) == 4

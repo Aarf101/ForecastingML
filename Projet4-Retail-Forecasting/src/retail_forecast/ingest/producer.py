@@ -36,8 +36,8 @@ RECORD_FIELDS = (
     "stockout",
     "units",
 )
-INT_FIELDS = {"promo", "is_holiday", "lead_time_days", "stock_on_hand", "stockout", "units"}
-FLOAT_FIELDS = {"unit_price"}
+INT_FIELDS = {"promo", "is_holiday", "lead_time_days", "stock_on_hand", "stockout"}
+FLOAT_FIELDS = {"unit_price", "units"}
 MAX_PENDING = 500
 DELIVERY_TIMEOUT = 60
 logger = logging.getLogger(__name__)
@@ -53,6 +53,9 @@ def record_from_row(row: dict, event_time: str | None = None) -> dict:
             rec[field] = None if missing else pd.Timestamp(value).strftime("%Y-%m-%d")
         elif field in INT_FIELDS:
             rec[field] = 0 if missing else int(value)
+        elif field == "units":
+            number = 0.0 if missing else float(value)
+            rec[field] = int(number) if number.is_integer() else number
         elif field in FLOAT_FIELDS:
             rec[field] = None if missing else round(float(value), 2)
         else:

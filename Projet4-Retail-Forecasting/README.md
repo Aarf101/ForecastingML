@@ -98,32 +98,68 @@ copier de credentials ni configurer de profil. Détails : [accès au lab](docs/l
 Si le bucket n'existe pas encore : `make aws-bucket` le crée sans générer de données.
 Sous Windows : [lanceur PowerShell](docs/windows.md).
 
-## Streaming Kafka et Firehose
+## Streaming Kafka et Firehose — depuis le même CSV
 
-La machine de streaming reste indépendante de l'import CSV. Les commandes
-suivantes créent du calcul facturé ; les règles récurrentes restent désactivées.
+Pour démontrer les deux entrées du PDF, préparer une fois Kafka sur EC2 et
+redéployer les workflows :
 
 ```bash
-make aws-firehose-up
-make kafka-up
-make kafka-run
+.venv/bin/python -m infra.aws.workflows up --with-streaming
 ```
 
-Le replay EC2 lit le Parquet canonique `raw/historique/sales.parquet` du bucket.
-Il faut y déposer les ventes réelles à rejouer avant `kafka-run` ; aucun générateur
-n'est lancé par cette préparation. Le producteur et le pont tournent sur EC2 via
-SSM, avec le rôle IAM. L'archive de code est maintenant publiée automatiquement
-par le bootstrap Kafka, sans script d'upload séparé.
+Cette commande crée ou redémarre l'EC2 `retail-kafka`, installe le runtime et
+connecte les workflows CSV à son identifiant. **L'EC2 est facturée tant qu'elle
+reste active.** Ne pas redéployer pendant une exécution en cours. Un déploiement
+sans `--with-streaming` désactive cette option dans les nouvelles définitions.
+Les horaires restent désactivés.
 
-Ensuite lancer **retail-training** ou **retail-inference** dans Step Functions
-avec `{}`. Pour le CSV isolé, utiliser les machines **retail-csv-*** décrites plus
-haut. Ne pas confondre leurs préfixes de données.
+Dans Step Functions → `retail-csv-training`, lancer le fichier Favorita avec :
 
-Arrêter les ressources après démonstration : `make kafka-down`,
-`make aws-firehose-down`, `make sagemaker-deploy-down` si un endpoint a été créé,
-et arrêter le notebook depuis SageMaker après la fin des jobs.
-`make aws-inventory` affiche les ressources SageMaker du projet ;
-`make kafka-status` affiche l'EC2 et Kafka.
+```json
+{
+  "source": "s3://YOUR_BUCKET/uploads/train.csv",
+  "mapping": "store_nbr=store_id,family=item_id,sales=units",
+  "streaming": true
+}
+```
+
+Le workflow suit **ImportCSV → CheckStreaming → ReplayKafka → StreamingETL →
+Lifecycle**. Le dernier jour observé est rejoué depuis le Parquet normalisé,
+sans inventer de ventes : Kafka → pont DirectPut → Firehose → S3. Le reste du
+CSV fournit l'historique. Il s'agit d'une simulation de flux à partir de ventes
+réelles, pas d'un connecteur vers des caisses en direct ni de données futures.
+
+Chaque replay utilise un topic et un stream Firehose uniques ; la livraison va
+sous `real/<mode>/<execution>/raw/sales/`. L'étape attend les événements réellement
+livrés dans S3, vérifie leur contenu et écrit `proof/streaming.json` avant de
+lancer Glue. Glue fusionne ce flux et l'historique du même run ; aucun ancien
+préfixe synthétique n'est lu. Les quantités décimales sont conservées. Les doublons
+identiques du jour rejoué sont admis par l'ETL.
+
+Le stream Firehose temporaire et le topic sont supprimés après la tentative de
+replay ; les données et la preuve restent en S3. L'EC2 est conservée pour les
+exécutions suivantes. Un arrêt forcé du worker peut empêcher son nettoyage :
+contrôler les streams `retail-replay-*` après une interruption.
+
+Avec `streaming: false` ou sans ce champ, le parcours reste CSV direct.
+Le même choix fonctionne avec `retail-csv-inference` après un entraînement réel
+réussi, en fournissant l'historique actualisé complet.
+
+Les commandes avancées `aws-firehose-up`, `kafka-up/run` et les machines
+`retail-training/inference` restent disponibles pour l'ancien replay canonique
+`raw/historique/sales.parquet`. Elles ne sont pas nécessaires au parcours console
+ci-dessus.
+
+Après démonstration :
+
+```bash
+.venv/bin/python -m infra.aws.ec2_kafka down
+```
+
+Arrêter aussi le notebook dashboard et tout endpoint optionnel. `make aws-inventory`
+affiche les ressources SageMaker ; `make kafka-status` affiche l'EC2 et Kafka.
+La connexion ajoutée est couverte hors ligne ; sa validation AWS avec votre CSV
+reste à effectuer.
 
 ## Commandes conservées
 

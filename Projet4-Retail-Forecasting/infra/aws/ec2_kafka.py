@@ -152,6 +152,13 @@ def up(instance_type: str = "t3.medium", wait: bool = True) -> dict:
 
     running = _instance(c)
     if running:
+        if running["State"]["Name"] == "stopping":
+            c.get_waiter("instance_stopped").wait(InstanceIds=[running["InstanceId"]])
+            running["State"]["Name"] = "stopped"
+        if running["State"]["Name"] == "stopped":
+            c.start_instances(InstanceIds=[running["InstanceId"]])
+        if running["State"]["Name"] != "running":
+            c.get_waiter("instance_running").wait(InstanceIds=[running["InstanceId"]])
         ip = running.get("PrivateIpAddress", "?")
         print(f"[ec2] instance déjà présente : {running['InstanceId']} ({ip})")
         return {"instance_id": running["InstanceId"], "private_ip": ip}
@@ -257,10 +264,27 @@ def run_script(
         Parameters={"commands": [script]},
     )["Command"]["CommandId"]
 
+    try:
+        return _wait_command(ssm, cmd, instance_id, timeout, label)
+    except BaseException:
+        # Ne pas laisser un replay continuer après l'échec de son pilote.
+        try:
+            ssm.cancel_command(CommandId=cmd, InstanceIds=[instance_id])
+        except Exception as exc:
+            print(f"[ssm] annulation impossible ({type(exc).__name__}) : {cmd}", flush=True)
+        raise
+
+
+def _wait_command(ssm, cmd, instance_id, timeout, label):
+    """Attend la commande propre au pilote, en tolérant sa visibilité différée."""
     started = time.monotonic()
     last_print = 0.0
     for _ in range(max(timeout // 5, 12)):
-        res = ssm.get_command_invocation(CommandId=cmd, InstanceId=instance_id)
+        try:
+            res = ssm.get_command_invocation(CommandId=cmd, InstanceId=instance_id)
+        except ssm.exceptions.InvocationDoesNotExist:
+            time.sleep(5)
+            continue
         if res["Status"] in ("Success", "Failed", "Cancelled", "TimedOut"):
             out = (res.get("StandardOutputContent") or "").strip()
             err = (res.get("StandardErrorContent") or "").strip()
@@ -277,17 +301,16 @@ def run_script(
 
 
 BOOTSTRAP_SCRIPT = """set -euxo pipefail
-dnf install -y python3-pip >/dev/null 2>&1 || true
-python3 -m pip install -q --upgrade pip 2>/dev/null || true
-python3 -m pip install -q kafka-python boto3 pandas pyarrow python-dateutil
-python3 - <<'PY'
+dnf install -y python3.11 python3.11-pip
+python3.11 -m pip install -q kafka-python boto3 pandas pyarrow python-dateutil python-dotenv
+python3.11 - <<'PY'
 import boto3
 boto3.client("s3", region_name="us-east-1").download_file(
     "__BUCKET__", "code/repo.tar.gz", "/tmp/r.tgz")
 print("repo telecharge")
 PY
 rm -rf /opt/retail && mkdir -p /opt/retail && tar xzf /tmp/r.tgz -C /opt/retail
-python3 -m pip install -q -e /opt/retail 2>/dev/null && echo "paquet installé (plus besoin de PYTHONPATH)" || true
+python3.11 -c "import pandas, pyarrow, kafka, boto3, dotenv"
 echo bootstrap-ok
 """
 
@@ -303,7 +326,7 @@ def bootstrap(instance_id: str, bucket: str) -> str:
     print("[ec2] pip install kafka-python boto3 pandas pyarrow + dépôt (2-3 min)…", flush=True)
     out = run_script(
         instance_id,
-        BOOTSTRAP_SCRIPT.replace("__BUCKET__", bucket),
+        BOOTSTRAP_SCRIPT.replace("__BUCKET__", bucket).replace("us-east-1", REGION),
         timeout=600,
         label="installation des dépendances",
     )
@@ -343,7 +366,7 @@ def run_ingest(
 ) -> str:
     """Rejoue le dataset dans Kafka puis pousse les lots vers Firehose."""
     script = (
-        INGEST_SCRIPT.replace("__BUCKET__", bucket)
+        INGEST_SCRIPT.replace("python3", "python3.11").replace("us-east-1", REGION).replace("__BUCKET__", bucket)
         .replace("__IP__", private_ip)
         .replace("__LIMIT__", str(limit))
         .replace("__STREAM__", stream)

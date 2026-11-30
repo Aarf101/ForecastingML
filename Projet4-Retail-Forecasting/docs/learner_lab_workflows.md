@@ -105,3 +105,23 @@ Les anciennes machines `retail-forecast-pipeline`, Lambda de registre, Kinesis
 et leurs lanceurs ne sont plus installés par ce code. Les fichiers d'expériences
 terminées sont retirés ; le pipeline, HPO, serving LightGBM, CSV et Kafka restent
 maintenus. Le rapport des tests actuels est `reports/cleanup_tests.xml`.
+
+## Replay console Kafka / Firehose avec le CSV réel
+
+Préparer avec `.venv/bin/python -m infra.aws.workflows up --with-streaming`
+(EC2 facturée), puis ajouter `"streaming": true` à l'entrée de
+`retail-csv-training` ou `retail-csv-inference`. Voir le JSON Favorita et les
+instructions de nettoyage dans le README.
+
+Après import du CSV, `ReplayKafka` attend un job Processing qui pilote le replay
+sur EC2 via SSM. Le dernier jour observé traverse un topic Kafka unique, le pont
+DirectPut et un Firehose temporaire. Les objets S3 sont vérifiés contre les
+événements attendus avant le succès de cette étape. `StreamingETL` lit ces objets
+et l'historique isolé du même run, puis `Lifecycle` entraîne/prévoit et publie.
+Preuve : `real/<mode>/<execution>/proof/streaming.json`.
+
+Il s'agit de transport simulé de ventes observées ; aucun nouveau jour n'est
+inventé. Le flux n'est pas une source temps réel externe. Les topics et streams
+temporaires sont nettoyés ; l'EC2 doit être terminée après démonstration. En cas
+d'arrêt brutal, contrôler aussi les streams `retail-replay-*`. Cette connexion
+n'a pas encore été exécutée dans AWS ; les preuves historiques ne la valident pas.
