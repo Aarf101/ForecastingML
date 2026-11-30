@@ -327,3 +327,20 @@ anciennes prévisions. Sans métriques liées en mode AWS, la qualité reste non
 Validation locale : 234 tests réussis, rapport
 `reports/optional_consumer_fixes_tests.xml`. Aucun appel AWS ni redéploiement
 n'a été effectué ; actualiser ces commandes au prochain lab.
+
+
+## Conflits d'événements au dernier horodatage (30 novembre)
+
+L'ETL local et Glue conservent toutes les lignes au dernier horodatage de chaque
+(magasin, article, date), puis éliminent les replays au contenu métier identique.
+S'il reste plusieurs versions, le traitement échoue avant d'écrire `curated/` :
+il faut corriger la source ou fournir un horodatage permettant de départager
+les versions. La règle s'applique aussi lorsque tous les horodatages sont absents.
+Un horodatage valide prime sur les valeurs absentes ; des conflits plus anciens
+ne bloquent pas une correction plus récente et unique.
+
+Validation locale : 258 tests réussis (`reports/etl_conflict_fixes_tests.xml`).
+La fonction Glue est exercée avec un adaptateur pandas léger ; le runtime Spark
+et le service Glue n'ont pas été exécutés. Le script Glue passe aussi la
+compilation Python. Aucun appel AWS ni redéploiement n'a été effectué ; rafraîchir
+le script Glue au prochain lab pour appliquer cette règle côté AWS.

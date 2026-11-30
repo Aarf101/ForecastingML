@@ -155,19 +155,23 @@ for extra in frames[1:]:
 total = raw.count()
 print(f"[glue] lignes brutes (union) : {total:,}")
 
-# 3. déduplication : un événement peut être rejoué, la dernière réception gagne.
-#    row_number() plutôt que dropDuplicates() : l'ordre est explicite, donc le
-#    résultat est déterministe (event_time le plus récent, NULL en dernier).
-window = Window.partitionBy("store_id", "item_id", "date").orderBy(
-    F.col("event_time").desc_nulls_last()
-)
+# 3. Une égalité au dernier horodatage n'autorise pas un choix arbitraire.
+def deduplicate_latest(df):
+    """Accepte les replays identiques ; refuse les dernières versions contradictoires."""
+    keys = ["store_id", "item_id", "date"]
+    window = Window.partitionBy(*keys).orderBy(F.col("event_time").desc_nulls_last())
+    latest = (
+        df.withColumn("_rank", F.dense_rank().over(window))
+        .filter(F.col("_rank") == 1)
+        .drop("_rank")
+        .dropDuplicates(list(SCHEMA))
+    )
+    if latest.groupBy(*keys).count().filter(F.col("count") > 1).limit(1).count():
+        raise ValueError("événements contradictoires au dernier horodatage : corriger la source")
+    return latest.orderBy(*keys)
 
-deduped = (
-    raw.withColumn("_rn", F.row_number().over(window))
-    .filter(F.col("_rn") == 1)
-    .drop("_rn")
-    .orderBy("store_id", "item_id", "date")
-)
+
+deduped = deduplicate_latest(raw)
 
 clean = deduped.count()
 print(f"[glue] lignes propres : {clean:,} ({total - clean:,} doublons supprimés)")

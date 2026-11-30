@@ -92,3 +92,44 @@ def test_clean_orders_events_by_absolute_utc_time():
     rows = [{**key, "units": 9, "event_time": "2024-01-02T10:00:00Z"},
             {**key, "units": 1, "event_time": "2024-01-02T11:00:00+02:00"}]
     assert clean(_raw(rows)).units.tolist() == [9]
+
+
+@pytest.mark.parametrize('timestamp', [None, 'invalid', '2024-01-02T10:00:00Z'])
+@pytest.mark.parametrize('reverse', [False, True])
+def test_clean_rejects_conflicting_latest_versions(timestamp, reverse):
+    key = {'date': '2024-01-01', 'store_id': 'S01', 'item_id': 'I001'}
+    rows = [{**key, 'units': 5, 'event_time': timestamp},
+            {**key, 'units': 50, 'event_time': timestamp}]
+    with pytest.raises(ValueError, match='événements contradictoires'):
+        clean(_raw(rows[::-1] if reverse else rows))
+
+
+@pytest.mark.parametrize('timestamp', [None, 'invalid', '2024-01-02T10:00:00Z'])
+@pytest.mark.parametrize('reverse', [False, True])
+def test_clean_accepts_identical_latest_replays(timestamp, reverse):
+    row = {'date': '2024-01-01', 'store_id': 'S01', 'item_id': 'I001',
+           'units': 5, 'event_time': timestamp}
+    rows = [row, dict(row)]
+    assert clean(_raw(rows[::-1] if reverse else rows)).units.tolist() == [5]
+
+
+@pytest.mark.parametrize('reverse', [False, True])
+def test_clean_ignores_superseded_conflicts(reverse):
+    key = {'date': '2024-01-01', 'store_id': 'S01', 'item_id': 'I001'}
+    rows = [{**key, 'units': 5, 'event_time': '2024-01-02T10:00:00Z'},
+            {**key, 'units': 50, 'event_time': '2024-01-02T10:00:00Z'},
+            {**key, 'units': 9, 'event_time': '2024-01-02T11:00:00Z'}]
+    assert clean(_raw(rows[::-1] if reverse else rows)).units.tolist() == [9]
+
+
+def test_clean_rejects_conflicting_undated_history():
+    key = {'date': '2024-01-01', 'store_id': 'S01', 'item_id': 'I001'}
+    with pytest.raises(ValueError, match='événements contradictoires'):
+        clean(_raw([{**key, 'units': 5}, {**key, 'units': 50}]))
+
+
+def test_clean_compares_normalized_payload_and_all_business_fields():
+    key = {'date': '2024-01-01', 'store_id': 'S01', 'item_id': 'I001'}
+    assert clean(_raw([{**key, 'units': '5'}, {**key, 'units': 5}])).units.tolist() == [5]
+    with pytest.raises(ValueError, match='événements contradictoires'):
+        clean(_raw([{**key, 'units': 5, 'promo': 0}, {**key, 'units': 5, 'promo': 1}]))

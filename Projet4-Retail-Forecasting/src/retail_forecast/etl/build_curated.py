@@ -90,18 +90,28 @@ def clean(df: pd.DataFrame) -> pd.DataFrame:
     out = df.copy()
     out["date"] = pd.to_datetime(out["date"]).dt.normalize()
 
+    for col, dtype in DTYPES.items():
+        if col in out.columns:
+            out[col] = out[col].astype(dtype)
+
     # Le flux d'événements peut rejouer une vente : on garde la dernière reçue.
     if "event_time" in out.columns:
         out["event_time"] = pd.to_datetime(out["event_time"], errors="coerce", utc=True, format="mixed")
         # Comme Glue : un événement daté prime sur l'historique sans horodatage.
         out = out.sort_values("event_time", na_position="first", kind="stable")
     before = len(out)
-    out = out.drop_duplicates(subset=["store_id", "item_id", "date"], keep="last")
+    keys = ["store_id", "item_id", "date"]
+    latest = out
+    if "event_time" in out.columns:
+        newest = out.groupby(keys, dropna=False)["event_time"].transform("max")
+        latest = out[out["event_time"].eq(newest) | newest.isna()]
+    payload = ["date", *[col for col in DTYPES if col in out.columns]]
+    latest = latest.drop_duplicates(subset=payload)
+    if latest.duplicated(subset=keys).any():
+        raise ValueError("événements contradictoires au dernier horodatage : corriger la source")
+    out = latest
     duplicates = before - len(out)
 
-    for col, dtype in DTYPES.items():
-        if col in out.columns:
-            out[col] = out[col].astype(dtype)
     out = out.sort_values(["store_id", "item_id", "date"]).reset_index(drop=True)
 
     print(
