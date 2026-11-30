@@ -176,7 +176,8 @@ def test_boto_session_falls_back_when_profile_missing(monkeypatch):
     assert "AWS_PROFILE" not in os.environ
 
 
-def test_pipeline_definition_graph(monkeypatch):
+@pytest.mark.parametrize("profile", ["median_calendar_v1", "median_calendar_real_v1"])
+def test_pipeline_definition_graph(monkeypatch, profile):
     """Le graphe du pipeline : features -> train -> eval -> condition -> registre.
 
     Les deux téléversements (code d'entraînement, script d'évaluation) sont
@@ -192,7 +193,7 @@ def test_pipeline_definition_graph(monkeypatch):
 
     from dataclasses import replace
     monkeypatch.setattr(pl, "SETTINGS", replace(
-        pl.SETTINGS, role_arn="arn:aws:iam::123456789012:role/test", bucket="b", profile=""
+        pl.SETTINGS, role_arn="arn:aws:iam::123456789012:role/test", bucket="b", profile="", model_profile=profile, curated_prefix="real/test/curated/sales/"
     ))
 
     fake_code = UploadedCode(
@@ -215,7 +216,7 @@ def test_pipeline_definition_graph(monkeypatch):
         "PreprocessFeatures", "TrainLightGBM", "EvaluateModel", "GateWAPE",
     ]
     training = next(s for s in definition["Steps"] if s["Type"] == "Training")
-    assert json.loads(training["Arguments"]["HyperParameters"]["model-profile"]) == "median_calendar_v1"
+    assert json.loads(training["Arguments"]["HyperParameters"]["model-profile"]) == profile
     for step in definition["Steps"]:
         if step["Type"] == "Processing":
             paths = [i["S3Input"]["LocalPath"] for i in step["Arguments"]["ProcessingInputs"]]

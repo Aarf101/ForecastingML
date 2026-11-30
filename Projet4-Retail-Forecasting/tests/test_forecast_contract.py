@@ -51,7 +51,7 @@ def test_serving_rejects_invalid_horizons(horizon):
         inference.predict_fn({"x": 1, "horizon": horizon}, {"features": ["x"], "models": {}})
 
 
-@pytest.mark.parametrize("profile", ["median_calendar_v1", "legacy_l2"])
+@pytest.mark.parametrize("profile", ["median_calendar_v1", "median_calendar_real_v1", "legacy_l2"])
 @pytest.mark.parametrize("preprocessed", [False, True])
 def test_training_artifact_independent_evaluation_and_serving(tmp_path, monkeypatch, profile, preprocessed):
     """Un vrai petit modèle traverse le même contrat que les jobs cloud."""
@@ -74,11 +74,11 @@ def test_training_artifact_independent_evaluation_and_serving(tmp_path, monkeypa
     assert (model_dir / "code/requirements.txt").exists()
     metadata = json.loads((model_dir / "metadata.json").read_text())
     assert metadata["feature_profile"] == profile
-    assert metadata["point_statistic"] == ("median" if profile == "median_calendar_v1" else "mean")
-    if profile == "median_calendar_v1":
+    assert metadata["point_statistic"] == ("mean" if profile == "legacy_l2" else "median")
+    if profile != "legacy_l2":
         assert metadata["params"]["objective"] == "quantile"
         assert metadata["params"]["alpha"] == 0.5
-        assert "target_is_holiday" in metadata["features"]
+        assert ("target_is_holiday" in metadata["features"]) == (profile == "median_calendar_v1")
     else:
         assert metadata["params"]["objective"] == "regression"
         assert "target_is_holiday" not in metadata["features"]

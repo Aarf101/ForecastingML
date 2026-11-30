@@ -58,12 +58,16 @@ SCHEMA = {
 def resolve_args(argv):
     """Résout TARGET uniquement lorsqu'il est fourni, sinon garde le défaut."""
     names = ["JOB_NAME", "BUCKET"]
-    if any(arg == "--TARGET" or arg.startswith("--TARGET=") for arg in argv):
-        names.append("TARGET")
+    for name in ("TARGET", "HISTORY_SOURCE", "SALES_SOURCE"):
+        if any(arg == "--" + name or arg.startswith("--" + name + "=") for arg in argv):
+            names.append(name)
     return getResolvedOptions(argv, names)
 
 
 args = resolve_args(sys.argv)
+# Les imports réels gardent les quantités décimales ; le contrat historique reste inchangé.
+if "HISTORY_SOURCE" in args:
+    SCHEMA["units"] = "float"
 sc = SparkContext.getOrCreate()
 glue_context = GlueContext(sc)
 spark = glue_context.spark_session
@@ -71,8 +75,8 @@ job = Job(glue_context)
 job.init(args["JOB_NAME"], args)
 
 bucket = args["BUCKET"]
-batches_path = f"s3://{bucket}/raw/sales/"
-history_path = f"s3://{bucket}/raw/historique/"
+batches_path = args.get("SALES_SOURCE", f"s3://{bucket}/raw/sales/")
+history_path = args.get("HISTORY_SOURCE", f"s3://{bucket}/raw/historique/")
 target = f"s3://{bucket}/{args.get('TARGET', 'curated/sales/').lstrip('/')}"
 
 
@@ -121,7 +125,7 @@ frames = []
 spark.conf.set("mapreduce.input.fileinputformat.input.dir.recursive", "true")
 spark.conf.set("spark.hadoop.mapreduce.input.fileinputformat.input.dir.recursive", "true")
 
-if has_objects(batches_path):
+if batches_path and has_objects(batches_path):
     batches = spark.read.schema(struct()).json(batches_path)
     n = batches.count()
     if n == 0:

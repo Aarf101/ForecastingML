@@ -73,10 +73,49 @@ def definition(mode, bundle_uri, bootstrap_uri):
     return workflow
 
 
+def csv_definition(mode, bundle_uri, bootstrap_uri):
+    """Relie un CSV réel à un instantané isolé, sans service de streaming."""
+    import copy
+
+    bucket = SETTINGS.bucket
+    prefix = f"real/{mode}/{{}}"
+    curated = "States.Format('" + prefix + "/curated/sales/', $$.Execution.Name)"
+    history = "States.Format('s3://" + bucket + "/" + prefix + "/raw/historique/', $$.Execution.Name)"
+    lifecycle = copy.deepcopy(definition(mode, bundle_uri, bootstrap_uri)["States"]["Lifecycle"])
+    lifecycle["Parameters"]["Environment"].update({
+        "CURATED_PREFIX.$": curated, "MODEL_PROFILE": "median_calendar_real_v1"})
+    # Les valeurs facultatives sont définies avant de lire les JSONPaths.
+    defaults = json.dumps({"mapping": "", "constants": ""})
+    return {"StartAt": "CheckSource", "TimeoutSeconds": 12000, "States": {
+        "CheckSource": {"Type": "Choice", "Choices": [{"And": [
+            {"Variable": "$.source", "IsPresent": True},
+            {"Variable": "$.source", "IsString": True},
+            {"Variable": "$.source", "StringMatches": f"s3://{bucket}/uploads/*"}],
+            "Next": "Defaults"}], "Default": "InvalidSource"},
+        "InvalidSource": {"Type": "Fail", "Error": "InvalidSource",
+                          "Cause": "Uploader le CSV sous uploads/ puis fournir source: s3://bucket/uploads/fichier.csv"},
+        "Defaults": {"Type": "Pass", "Result": json.loads(defaults),
+                     "ResultPath": "$.defaults", "Next": "ConfigureImport"},
+        "ConfigureImport": {"Type": "Pass", "Parameters": {
+            "request.$": "States.JsonMerge($.defaults, $, false)"}, "Next": "ImportCSV"},
+        "ImportCSV": {"Type": "Task", "Resource": "arn:aws:states:::glue:startJobRun.sync",
+            "Parameters": {"JobName": "retail-load-dataset", "Arguments": {
+                "--BUCKET": bucket, "--SOURCE.$": "$.request.source",
+                "--MAPPING.$": "$.request.mapping", "--SET.$": "$.request.constants",
+                "--LIMIT": "0", "--TARGET.$": history}},
+            "ResultPath": None, "Next": "RunETL"},
+        "RunETL": {"Type": "Task", "Resource": "arn:aws:states:::glue:startJobRun.sync",
+            "Parameters": {"JobName": "retail-etl-raw-to-curated", "Arguments": {
+                "--BUCKET": bucket, "--HISTORY_SOURCE.$": history,
+                "--SALES_SOURCE": "", "--TARGET.$": curated}},
+            "ResultPath": None, "Next": "Lifecycle"},
+        "Lifecycle": lifecycle}}
+
+
 def deploy():
     """Réutilise LabRole ; ne crée aucun rôle IAM ni job de calcul."""
     import boto3
-    from infra.aws.orchestrate import _clients, deploy_glue_job, deploy_lambda
+    from infra.aws.orchestrate import _clients, deploy_glue_job, deploy_lambda, deploy_loader_job
 
     if not SETTINGS.role_arn or not SETTINGS.bucket or SETTINGS.s3_endpoint_url:
         raise ValueError('configurer le bucket AWS, LabRole et S3_ENDPOINT_URL vide')
@@ -88,6 +127,7 @@ def deploy():
     s3.put_object(Bucket=SETTINGS.bucket, Key=f'{prefix}/bootstrap.py', Body=bootstrap.read_bytes())
     clients = _clients()
     deploy_glue_job(clients, SETTINGS.role_arn)
+    deploy_loader_job(clients, SETTINGS.role_arn)
     deploy_lambda(clients, SETTINGS.role_arn)
     sfn = boto3.client('stepfunctions', region_name=SETTINGS.region)
     events = boto3.client('events', region_name=SETTINGS.region)
@@ -115,6 +155,20 @@ def deploy():
         if response.get('FailedEntryCount'):
             raise RuntimeError(response)
         print(f'{name}: {arn} ; horaire UTC {schedule} (désactivé)')
+
+    # Les parcours CSV réels se lancent manuellement ; aucun horaire ne les déclenche.
+    for mode in ("training", "inference"):
+        name = f"retail-csv-{mode}"
+        arn = f"arn:aws:states:{SETTINGS.region}:{account}:stateMachine:{name}"
+        body = json.dumps(csv_definition(mode, f's3://{SETTINGS.bucket}/{prefix}/runtime.tar.gz',
+                                         f's3://{SETTINGS.bucket}/{prefix}/bootstrap.py'))
+        try:
+            sfn.describe_state_machine(stateMachineArn=arn)
+        except sfn.exceptions.StateMachineDoesNotExist:
+            sfn.create_state_machine(name=name, definition=body, roleArn=SETTINGS.role_arn, type='STANDARD')
+        else:
+            sfn.update_state_machine(stateMachineArn=arn, definition=body, roleArn=SETTINGS.role_arn)
+        print(f"{name}: {arn} ; exécution manuelle avec source S3")
 
 
 def main(argv=None):

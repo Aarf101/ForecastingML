@@ -62,7 +62,7 @@ def publish(s3, candidate, previous, etag):
                   Body=json.dumps(document).encode(), ContentType="application/json", **condition)
 
 
-def run_forecast(sm, s3, package_arn, run_id):
+def run_forecast(sm, s3, package_arn, run_id, *, curated_prefix=None):
     """Valide un lot complet avant toute modification du manifeste actif."""
     from infra.sagemaker import batch_transform as batch
 
@@ -75,7 +75,8 @@ def run_forecast(sm, s3, package_arn, run_id):
         raise ValueError("le modèle doit couvrir chaque jour de J+1 à J+16")
     if metadata.get("evaluation_protocol") != "rolling_origin_purged_v2":
         raise ValueError("ancien protocole : réentraînement requis")
-    sales = batch.read_curated(s3)
+    prefix = curated_prefix or SETTINGS.curated_prefix
+    sales = batch.read_curated(s3, prefix=prefix)
     import pandas as pd
     sales["date"] = pd.to_datetime(sales["date"])
     rows = batch.build_inference_rows(sales, metadata["features"], HORIZONS,
@@ -97,7 +98,7 @@ def run_forecast(sm, s3, package_arn, run_id):
     for field in ["test_rmsle", "test_coverage_80", "test_pinball_p10", "test_pinball_p90", "test_interval_width"]:
         if all(field in m for m in metadata["metrics"].values()):
             metrics[field] = sum(m[field] for m in metadata["metrics"].values()) / len(metadata["metrics"])
-    return {"metrics": metrics, "model_package_arn": package_arn, "forecast_key": key, "run_id": run_id,
+    return {"curated_prefix": prefix, "metrics": metrics, "model_package_arn": package_arn, "forecast_key": key, "run_id": run_id,
             "model_data_url": container["ModelDataUrl"], "target": "observed_sales",
             "point_statistic": metadata.get("point_statistic", "mean"),
             "feature_profile": metadata.get("feature_profile", "legacy_l2"),
@@ -141,8 +142,18 @@ def run(mode, evaluated_execution=None):
                 raise RuntimeError("version de registre ambiguë pour cette exécution")
             package_arn = packages[0]
     else:
+        if (SETTINGS.model_profile == "median_calendar_real_v1"
+                and previous.get("feature_profile") != "median_calendar_real_v1"):
+            raise ValueError("entraîner d'abord un modèle réel avec retail-csv-training")
         package_arn = previous["model_package_arn"]
-    candidate = run_forecast(sm, s3, package_arn, run_id)
+    # Une importation explicite utilise son instantané ; sinon reprendre celui du manifeste.
+    prefix = SETTINGS.curated_prefix
+    if mode != "training" and prefix == "curated/sales/" and previous.get("curated_prefix"):
+        prefix = previous["curated_prefix"]
+    if prefix == "curated/sales/":
+        candidate = run_forecast(sm, s3, package_arn, run_id)
+    else:
+        candidate = run_forecast(sm, s3, package_arn, run_id, curated_prefix=prefix)
     # Historique borné : conserve le dernier manifeste, sans récursion infinie.
     prior = {k: v for k, v in previous.items() if k != "previous"} if previous else None
     publish(s3, candidate, prior, etag)

@@ -211,7 +211,7 @@ def main() -> int:
             {
                 "framework": "lightgbm",
                 "feature_profile": args.model_profile,
-                "point_statistic": "median" if args.model_profile == DEFAULT_PROFILE else "mean",
+                "point_statistic": "median" if args.model_profile != "legacy_l2" else "mean",
                 "quantiles": [0.1, 0.9] if args.quantiles == "true" else [],
                 "interval_method": "lightgbm_quantile_regression_sorted",
                 "horizons": horizons,

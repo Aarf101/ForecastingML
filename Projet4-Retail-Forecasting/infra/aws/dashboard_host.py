@@ -47,14 +47,24 @@ nohup runuser -l ec2-user -c /home/ec2-user/SageMaker/start-retail.sh > /home/ec
 '''
 
 
-def deploy(notebook):
+def deploy(notebook, *, create=False):
     """Ajoute un démarrage automatique sans écraser un lifecycle tiers."""
     session = boto3.Session(profile_name=SETTINGS.profile or None, region_name=SETTINGS.region)
     sm = session.client('sagemaker')
-    detail = sm.describe_notebook_instance(NotebookInstanceName=notebook)
+    try:
+        detail = sm.describe_notebook_instance(NotebookInstanceName=notebook)
+    except sm.exceptions.ClientError as exc:
+        error = exc.response.get("Error", {})
+        if (not create or error.get("Code") != "ValidationException"
+                or not any(text in error.get("Message", "").lower()
+                           for text in ("could not find", "not found", "does not exist"))):
+            raise
+        if not SETTINGS.role_arn:
+            raise ValueError("SAGEMAKER_ROLE_ARN requis pour créer le notebook")
+        detail = {"NotebookInstanceStatus": "Missing"}
     name = 'retail-dashboard-start'
     running = detail['NotebookInstanceStatus'] == 'InService'
-    if detail['NotebookInstanceStatus'] not in ['Stopped', 'InService']:
+    if detail['NotebookInstanceStatus'] not in ['Stopped', 'InService', 'Missing']:
         raise ValueError('attendre la fin du démarrage du notebook')
     if detail.get('NotebookInstanceLifecycleConfigName') not in (None, name):
         raise ValueError('un lifecycle tiers est présent : ne pas le remplacer')
@@ -71,6 +81,11 @@ def deploy(notebook):
         sm.create_notebook_instance_lifecycle_config(NotebookInstanceLifecycleConfigName=name, OnStart=content)
     else:
         sm.update_notebook_instance_lifecycle_config(NotebookInstanceLifecycleConfigName=name, OnStart=content)
+    if detail["NotebookInstanceStatus"] == "Missing":
+        sm.create_notebook_instance(NotebookInstanceName=notebook, InstanceType="ml.t3.medium",
+                                   RoleArn=SETTINGS.role_arn, LifecycleConfigName=name)
+        print(f"{notebook}: création demandée ; ouvrir Jupyter puis /proxy/8501/ après InService")
+        return
     if running:
         # Même lifecycle : actualise le code sans interrompre le notebook.
         if detail.get('NotebookInstanceLifecycleConfigName') != name:
@@ -102,8 +117,9 @@ def deploy(notebook):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--notebook', default='retail-forecast-nb')
+    parser.add_argument('--create', action='store_true', help='créer le notebook absent avec LabRole')
     args = parser.parse_args(argv)
-    deploy(args.notebook)
+    deploy(args.notebook, create=args.create)
 
 
 if __name__ == '__main__':

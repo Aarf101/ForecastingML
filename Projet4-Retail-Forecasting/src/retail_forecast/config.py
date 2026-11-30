@@ -63,12 +63,16 @@ class Settings:
     ollama_model: str
     ollama_base_url: str
     bedrock_model_id: str
+    curated_prefix: str = "curated/sales/"
+    model_profile: str = "median_calendar_v1"
 
     @classmethod
     def load(cls, env: dict[str, str] | None = None) -> "Settings":
         _load_dotenv()
         e = os.environ if env is None else env
         return cls(
+            curated_prefix=e.get("CURATED_PREFIX", "curated/sales/"),
+            model_profile=e.get("MODEL_PROFILE", "median_calendar_v1"),
             region=e.get("AWS_REGION", "us-east-1"),
             role_arn=e.get("SAGEMAKER_ROLE_ARN", ""),
             bucket=e.get("S3_BUCKET", ""),

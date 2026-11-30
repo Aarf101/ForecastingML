@@ -5,6 +5,60 @@ Le parcours recommandé est désormais `infra.aws.workflows`, puis
 compatible, mais son gate et `register.py` ne peuvent plus approuver automatiquement
 sur la seule foi des métriques d'entraînement : ils produisent PendingManualApproval.
 
+## Parcours CSV réel depuis la console (30 novembre)
+
+Le déploiement `make aws-workflows-up` installe aussi `retail-load-dataset`,
+`retail-csv-training` et `retail-csv-inference`. Ces nouveaux workflows sont
+manuels, sans horaire EventBridge. Leur entrée minimale est :
+
+```json
+{"source": "s3://VOTRE_BUCKET/uploads/ventes.csv"}
+```
+
+Les champs facultatifs `mapping` et `constants` sont des chaînes de paires
+séparées par des virgules (`Sales=units`, `item_id=TOTAL`). La source doit être
+un CSV dans `uploads/` du bucket configuré. Le CSV représente des totaux
+journaliers par magasin/article, pas des transactions à sommer implicitement.
+Les enregistrements exactement identiques sont dédupliqués ; des valeurs
+contradictoires, des champs obligatoires invalides ou des ventes négatives
+font échouer l'import avant écriture. Les ventes décimales sont conservées.
+Prévoir au moins six mois d'historique et la couverture journalière des séries
+actives ; les dates absentes ne deviennent jamais des ventes nulles.
+
+ImportCSV écrit dans `real/<mode>/<nom-exécution>/raw/historique/`, sans appel
+Firehose (`LIMIT=0`). RunETL lit uniquement cet instantané, désactive la lecture
+du flux synthétique et écrit dans le dossier `curated/sales/` du même run.
+Le Processing pilote transmet ce préfixe au SageMaker Pipeline et au Batch
+Transform ; `deployment/active.json` conserve le préfixe avec les prévisions.
+Le dashboard relit l'historique de ce même manifeste. L'inférence CSV exige un
+modèle actif de profil réel ; le premier entraînement doit donc réussir avant
+la première inférence. Un nouveau CSV d'inférence doit contenir aussi le passé
+nécessaire aux lags, pas uniquement la nouvelle journée.
+
+Le profil `median_calendar_real_v1` conserve la régression médiane et les
+P10/P90 mais exclut le calendrier des jours fériés du simulateur. Les profils
+anciens restent compatibles ; les scores v8 historiques ne mesurent pas les
+performances sur le CSV réel. Le gate reste indépendant et garde son seuil.
+
+Pour héberger le dashboard dans un compte neuf :
+`python -m infra.aws.dashboard_host --create` crée le notebook absent avec
+LabRole et le lifecycle du projet ; cela démarre du calcul facturé. S'il existe
+et fonctionne sans lifecycle du projet, l'arrêter d'abord depuis la console.
+Attendre InService, ouvrir Jupyter puis `/proxy/8501/`. Depuis un notebook déjà
+utilisé comme poste de travail, Streamlit peut aussi être lancé directement
+avec `.venv/bin/python -m streamlit run dashboards/streamlit/app.py
+--server.address 0.0.0.0 --server.port 8501`.
+
+Après une publication réelle, `make athena` crée/actualise la table historique
+`curated_sales_real` sur l'instantané réel actif (ventes FLOAT). Cette actualisation doit être relancée
+après une nouvelle publication si les KPI historiques Athena sont utilisés.
+
+Validation : tests locaux avec contrats de services simulés, et entraînement/
+évaluation/serving de petits artefacts de test. Aucun CSV réel n'a encore été
+fourni ni aucun nouveau job AWS exécuté ; ne pas annoncer une validation cloud
+ou des scores réels avant cette exécution. Le rapport de tests est
+`reports/real_csv_connection_tests.xml`.
+
 ## Migration médiane du 26 novembre 2026
 
 Le workflow `median-calendar-20261126-214959` a réussi sans reprise. Le modèle

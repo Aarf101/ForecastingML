@@ -8,7 +8,7 @@ Projet **Retail ML Forecasting** (Projet 4) : prévision des ventes observées J
 
 | Commande | Effet |
 |---|---|
-| `make test` | pytest (258 tests, aucun service externe requis) |
+| `make test` | pytest (277 tests, aucun service externe requis) |
 | `make benchmark-median` | ablation locale L2/L1/médiane + calendrier, réplication indépendante, sans publication |
 | `make aws-chronos-validate` | surveillance des six partitions, Batch Transform réel et nettoyage du candidat |
 | `make benchmark-chronos` | comparaison exploratoire Chronos-2 / v7, 120 séries, aucun calcul AWS |
@@ -28,6 +28,7 @@ Projet **Retail ML Forecasting** (Projet 4) : prévision des ventes observées J
 | `make sagemaker-deploy` | endpoint serverless du modèle approuvé (0 € au repos) |
 | `make sagemaker-transform` | Batch Transform → `forecast/` |
 | `make athena` | tables externes + 2 KPI SQL |
+| `make aws-workflows-up` | déploie aussi les deux parcours CSV réels et leur importateur Glue |
 | `make aws-env-full` | environnement AWS complet (ingestion + Glue + Step Functions + Athena), 0 donnée envoyée |
 | `make dashboard` | Streamlit :8501 |
 | `make brief` | rapport hebdo Ollama → `reports/` + S3 |
@@ -212,7 +213,12 @@ tests/ test_metrics, test_features, test_ingest, test_simulate, test_etl,
   Correction locale du 30 novembre : l'ETL pandas et Glue refuse les dernières
   versions contradictoires à horodatage égal (ou toutes sans horodatage), avant
   écriture ; les replays identiques et les corrections plus récentes restent admis.
-  258 tests passent ; aucun redéploiement AWS ni nouvel entraînement pour ces
+  Parcours réel connecté le 30 novembre : retail-csv-training et
+  retail-csv-inference importent uploads/ via Glue, sans Firehose, dans des
+  instantanés real/<mode>/<exécution>/. Le profil median_calendar_real_v1 exclut
+  les jours fériés du simulateur. Le manifeste relie aussi l'historique au lot ;
+  dashboard et Batch le suivent. Aucun CSV réel ni nouveau test AWS fourni à ce stade.
+  277 tests passent ; aucun redéploiement AWS ni nouvel entraînement pour ces
   corrections. Rafraîchir le code déployé à la prochaine session du lab.
 
 - `AWS_PROFILE=""` dans `.env` fait planter boto3 → `config.py` supprime les variables

@@ -187,7 +187,7 @@ def build_pipeline(threshold: float, horizons: str = ",".join(map(str, range(1, 
         processor=processor,
         inputs=[
             ProcessingInput(
-                source=f"s3://{bucket}/curated/sales/",
+                source=f"s3://{bucket}/{SETTINGS.curated_prefix}",
                 destination="/opt/ml/processing/input/curated",
             ),
             ProcessingInput(
@@ -233,7 +233,7 @@ def build_pipeline(threshold: float, horizons: str = ",".join(map(str, range(1, 
             "horizons": horizons,
             "n-estimators": "400",
             "early-stopping-rounds": "40",
-            "model-profile": "median_calendar_v1",
+            "model-profile": SETTINGS.model_profile,
         },
         max_run=MAX_RUNTIME,
         sagemaker_session=session,

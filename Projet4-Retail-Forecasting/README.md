@@ -5,6 +5,81 @@ SageMaker → prévisions → dashboard**, avec rapport LLM optionnel, selon le 
 `1 Déroulement Cours Projet CL ML 2026.pdf` (« Données de ventes (S3/Kafka),
 modèle de prévision dans SageMaker, dashboard dynamique »).
 
+## Start here: real sales CSV, AWS console workflow
+
+This route uses **your uploaded data**. It does not generate sales or require
+Kafka/Firehose for historical import. Earlier v8 metrics below describe the
+synthetic benchmark, not your real dataset.
+
+**One-time deployment**, from the project folder after installing `.[aws,ui]`
+and configuring the bucket, LabRole and AWS authentication:
+
+```bash
+make aws-workflows-up
+```
+
+This installs the CSV importer, ETL, and the two console workflows below. It
+starts no data-processing jobs and leaves schedules disabled.
+
+**For each training run, use the AWS console (us-east-1):**
+
+1. S3 → your project bucket → upload the CSV under `uploads/`, for example
+   `uploads/sales.csv`.
+2. Step Functions → **retail-csv-training** → Start execution. Use this input,
+   replacing the bucket name:
+
+   ```json
+   {"source": "s3://YOUR_BUCKET/uploads/sales.csv"}
+   ```
+
+3. Follow **ImportCSV → RunETL → Lifecycle**. Inside Lifecycle, inspect the
+   SageMaker Pipeline for features, training, independent evaluation and the
+   WAPE gate. Only a successful full run publishes forecasts.
+4. For a later CSV, start **retail-csv-inference** with the same JSON structure.
+   Supply updated historical data, including the past observations needed for
+   lags; a file containing only the newest day is insufficient. This uses the
+   active real-data model without retraining.
+5. Open the dashboard on AWS. From a configured terminal outside a notebook
+   being created, this command creates the dashboard notebook if absent and
+   configures its startup:
+
+   ```bash
+   .venv/bin/python -m infra.aws.dashboard_host --create
+   ```
+
+   Once `retail-forecast-nb` is InService, open Jupyter and replace `/tree...`
+   with `/proxy/8501/`. If an existing notebook is running without this project's
+   startup configuration, stop it first using the console, then rerun the command.
+   If you already work inside a notebook, you can instead run Streamlit there
+   with `--server.address 0.0.0.0 --server.port 8501` and use its `/proxy/8501/`.
+
+Use comma-separated CSV with ISO dates (`YYYY-MM-DD`). The CSV must contain daily sales with **date, store_id, item_id, units** (or mapped
+names), one total per series/day. Decimal nonnegative quantities are supported.
+Use at least six months of history with sufficient daily coverage for all active
+series. Missing dates remain unknown. Optional fields receive documented
+fallbacks; no future holiday calendar is invented. Contradictory duplicate daily
+records, invalid required values and negative returns are rejected.
+
+For different column names, the execution input can include:
+
+```json
+{
+  "source": "s3://YOUR_BUCKET/uploads/sales.csv",
+  "mapping": "Date=date,Store=store_id,Product=item_id,Sales=units",
+  "constants": "category=unknown"
+}
+```
+
+Each run writes under `real/training/<execution-name>/` or
+`real/inference/<execution-name>/`, isolated from old synthetic data. The active
+manifest selects both forecasts and their matching history. A failed quality
+gate preserves the previous active result; it does not guarantee a real-data
+model will pass the existing threshold of 0.45.
+
+Training, Glue and the dashboard notebook incur AWS charges. Stop the notebook
+and wait for jobs to finish before ending your lab. Local tests cover this
+connection; **a real CSV AWS run still needs validation after upload**.
+
 ![Architecture](docs/diagrams/architecture.png)
 
 Diagramme détaillé et justifications : **[docs/architecture.md](docs/architecture.md)**.
@@ -19,7 +94,7 @@ pour Chronos-2** sur le test historique du même catalogue actif. RMSLE :
 
 Le workflow complet a réussi, **19 200 prévisions** ont été publiées et leurs
 valeurs correspondent exactement à l'artefact évalué. v7 reste conservé dans
-le manifeste précédent. **258 tests passent** ; notebook arrêté, aucun endpoint,
+le manifeste précédent. **277 tests passent** ; notebook arrêté, aucun endpoint,
 jobs terminés, horaires désactivés.
 Voir [l'intégration](docs/median_production.md) et
 [la preuve AWS](docs/evidence/median_aws_integration.json).
@@ -37,7 +112,7 @@ ci-dessous précèdent la correction du split et de la baseline.
 Le workflow mensuel complet a réussi sans reprise, avec **v7**, **19 200 prévisions**
 et des quantiles **P10/P90** sur les 16 horizons. L’évaluation indépendante mesure
 une couverture empirique de **78,3 %**, pour 80 % nominal. Le HPO a terminé ses
-six essais sur J+1 ; son objectif est `valid_wape`. **258 tests locaux passent**, dont les contrôles des benchmarks, de l'intégration médiane et des erreurs d'ingestion/orchestration.
+six essais sur J+1 ; son objectif est `valid_wape`. **277 tests locaux passent**, dont les contrôles des benchmarks, de l'intégration médiane et des erreurs d'ingestion/orchestration.
 
 - [Rapport final PDF](output/pdf/rapport_final.pdf) et [version texte](docs/rapport_final.md).
 - [Diapositives éditables](docs/slides.pptx) et [PDF](output/pdf/slides.pdf).
@@ -113,7 +188,7 @@ Le modèle choisit deux recommandations autorisées ; les faits sont calculés e
 recopiés sous contrôle d’un schéma JSON, puis validés avant publication dans S3.
 Les prévisions et le dashboard fonctionnent sans ce rapport textuel.
 
-## Démarrage rapide
+## Démarrage local — données synthétiques uniquement
 
 ```bash
 make setup        # venv .venv + dépendances (CPU)

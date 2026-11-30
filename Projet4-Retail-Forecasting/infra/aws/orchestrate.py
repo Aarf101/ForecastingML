@@ -415,12 +415,9 @@ def deploy_glue_job(c: dict, role: str) -> None:
 
 
 def deploy_loader_job(c: dict, role: str) -> None:
-    """Déploie le job Glue « chargeur » : dataset S3 -> Firehose (sans Kafka).
+    """Déploie le chargeur CSV vers Parquet, sans dépendance Firehose par défaut.
 
-    Permet de tester un dataset quelconque **sans terminal** : on dépose le fichier
-    dans ``uploads/``, on renseigne ``--SOURCE`` dans les paramètres du job et on
-    lance. Les lignes normalisées partent dans Firehose, donc dans ``raw/sales/``,
-    exactement comme celles venues de Kafka.
+    Une limite positive active le replay Firehose optionnel des anciens parcours.
     """
     from retail_forecast.ingest.storage import s3_client
 
@@ -449,7 +446,7 @@ def deploy_loader_job(c: dict, role: str) -> None:
             "--BUCKET": SETTINGS.bucket,
             "--DATASET": "extrait",
             "--STREAM": "retail-sales-direct",
-            "--LIMIT": "20000",
+            "--LIMIT": "0",
             "--job-language": "python",
             "--enable-metrics": "true",
             "--enable-continuous-cloudwatch-log": "true",

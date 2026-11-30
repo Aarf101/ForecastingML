@@ -109,6 +109,19 @@ def run_query(client, sql: str, label: str, wait: bool = True) -> list[tuple]:
     return rows
 
 
+def active_history_ddl(active):
+    """Adapte les métadonnées Athena à l'instantané réel effectivement publié."""
+    prefix = (active or {}).get("curated_prefix", "curated/sales/")
+    if not prefix.startswith("real/"):
+        return DDL, []
+    safe_prefix = prefix.replace("'", "''")
+    statements = [sql.replace(f"{DATABASE}.curated_sales", f"{DATABASE}.curated_sales_real")
+                  .replace("units INT,", "units FLOAT,").replace(
+        f"s3://{SETTINGS.bucket}/curated/sales/", f"s3://{SETTINGS.bucket}/{safe_prefix}") for sql in DDL]
+    updates = [f"ALTER TABLE {DATABASE}.curated_sales_real SET LOCATION 's3://{SETTINGS.bucket}/{safe_prefix}'"]
+    return statements, updates
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Athena : tables + KPI sur S3.")
     parser.add_argument("--kpi-only", action="store_true")
@@ -122,19 +135,25 @@ def main(argv: list[str] | None = None) -> int:
     client = _athena()
     if args.drop:
         run_query(client, f"DROP VIEW IF EXISTS {DATABASE}.forecast_active", "drop forecast_active")
-        for table in ("forecast_runs", "active_manifest", "forecast", "curated_sales"):
+        for table in ("forecast_runs", "active_manifest", "forecast", "curated_sales", "curated_sales_real"):
             run_query(client, f"DROP TABLE IF EXISTS {DATABASE}.{table}", f"drop {table}")
         print("[athena] tables supprimées — les fichiers Parquet dans S3 sont intacts")
         return 0
 
+    from infra.sagemaker.lifecycle import read_active
+    active, _etag = read_active(s3_client(), optional=True)
+    real_history = (active or {}).get("curated_prefix", "").startswith("real/")
     if not args.kpi_only:
-        for sql in DDL:
+        statements, updates = active_history_ddl(active)
+        for sql in [*statements, *updates]:
             label = sql.split("(")[0].split()[:5]
             run_query(client, sql, " ".join(label))
 
     out_dir = ROOT / "reports" / "athena"
     out_dir.mkdir(parents=True, exist_ok=True)
     for name, sql in KPI.items():
+        if real_history:
+            sql = sql.replace(f"{DATABASE}.curated_sales", f"{DATABASE}.curated_sales_real")
         rows = run_query(client, sql, name)
         path = out_dir / f"{name}.csv"
         path.write_text("\n".join(",".join(r) for r in rows), encoding="utf-8")

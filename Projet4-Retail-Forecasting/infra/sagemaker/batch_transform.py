@@ -38,16 +38,20 @@ FORECAST_KEY = "forecast/table/forecast.parquet"
 INSTANCE = "ml.m5.large"
 
 
-def read_curated(s3) -> pd.DataFrame:
+def read_curated(s3, *, prefix=None) -> pd.DataFrame:
     """Lit **tout** ``curated/sales/`` (le job Glue écrit des ``part-*.parquet``).
 
     Lire une clé unique ``curated/sales/sales.parquet`` échouait dès que Glue
     avait repris la main sur le préfixe : on liste donc le préfixe et on
     concatène, comme le fait le canal d'entraînement SageMaker (``S3Prefix``).
     """
+    if prefix is None and SETTINGS.curated_prefix == "curated/sales/":
+        from infra.sagemaker.lifecycle import read_active
+        active, _etag = read_active(s3, optional=True)
+        prefix = (active or {}).get("curated_prefix", SETTINGS.curated_prefix)
     paginator = s3.get_paginator("list_objects_v2")
     frames: list[pd.DataFrame] = []
-    for page in paginator.paginate(Bucket=SETTINGS.bucket, Prefix="curated/sales/"):
+    for page in paginator.paginate(Bucket=SETTINGS.bucket, Prefix=prefix or SETTINGS.curated_prefix):
         for obj in page.get("Contents", []):
             key = obj["Key"]
             if not key.endswith((".parquet", ".pq")):

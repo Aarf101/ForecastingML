@@ -44,7 +44,9 @@ def load_forecast() -> tuple[pd.DataFrame, str, dict]:
             body = client.get_object(
                 Bucket=BUCKET, Key=active["forecast_key"]
             )["Body"].read()
-            return pd.read_parquet(io.BytesIO(body)), f"s3://{BUCKET}", active.get("metrics", {})
+            frame = pd.read_parquet(io.BytesIO(body))
+            frame.attrs["curated_prefix"] = active.get("curated_prefix", "curated/sales/")
+            return frame, f"s3://{BUCKET}", active.get("metrics", {})
         except Exception as exc:
             st.error(f"Prévisions actives AWS indisponibles ({type(exc).__name__}). "
                      "Terminer retail-training avant de consulter le dashboard.")
@@ -56,14 +58,14 @@ def load_forecast() -> tuple[pd.DataFrame, str, dict]:
 
 
 @st.cache_data(ttl=300, show_spinner=False)
-def load_history() -> pd.DataFrame:
+def load_history(prefix="curated/sales/") -> pd.DataFrame:
     """Historique des ventes : S3 (curated) sinon data/raw/."""
     if BUCKET:
         try:
             client = _s3()
             frames = []
             for page in client.get_paginator("list_objects_v2").paginate(
-                Bucket=BUCKET, Prefix="curated/sales/"
+                Bucket=BUCKET, Prefix=prefix
             ):
                 for obj in page.get("Contents", []):
                     if obj["Key"].endswith((".parquet", ".pq")):
@@ -75,6 +77,9 @@ def load_history() -> pd.DataFrame:
             df["date"] = pd.to_datetime(df["date"])
             return df
         except Exception as exc:
+            if not SETTINGS.s3_endpoint_url:
+                st.error(f"Historique actif AWS indisponible ({type(exc).__name__}).")
+                st.stop()
             st.warning(f"Historique S3 indisponible ({type(exc).__name__}) : repli local.")
     local_raw = ROOT / "data" / "raw" / "sales.parquet"
     if not local_raw.exists():
@@ -99,10 +104,12 @@ def load_metrics() -> dict:
 
 
 forecast, source, metrics = load_forecast()
-history = load_history()
+history = load_history(forecast.attrs.get("curated_prefix", "curated/sales/"))
 
 st.title(f"🛒 Prévision de la demande — jusqu'à J+{forecast['horizon'].max()}")
 st.caption("Cible : ventes observées ; la demande perdue pendant les ruptures n’est pas estimée.")
+st.caption("Données : CSV importé via AWS." if forecast.attrs.get("curated_prefix", "").startswith("real/")
+           else "Données : parcours historique antérieur ; ces résultats ne valident pas un nouvel import CSV.")
 st.caption(
     f"source prévisions : {source} · origine {forecast['origin_date'].max()} · "
     f"modèle {forecast['model_version'].iloc[0]} ({forecast['model_job'].iloc[0]})"
