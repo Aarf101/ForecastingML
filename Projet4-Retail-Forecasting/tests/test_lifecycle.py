@@ -26,9 +26,9 @@ def test_failure_does_not_publish(monkeypatch):
     monkeypatch.setattr(launch, '_sm_client', Mock())
     monkeypatch.setattr(lifecycle, 's3_client', Mock())
     monkeypatch.setattr(lifecycle, 'read_active', lambda *a, **kw: ({'model_package_arn': 'old'}, 'e'))
-    def fail(*args):
+    def fail(*args, **kwargs):
         raise RuntimeError('batch failed')
-    monkeypatch.setattr(lifecycle, 'run_forecast', fail)
+    monkeypatch.setattr(lifecycle, 'prepare_inference', fail)
     publish = Mock()
     monkeypatch.setattr(lifecycle, 'publish', publish)
     with pytest.raises(RuntimeError):

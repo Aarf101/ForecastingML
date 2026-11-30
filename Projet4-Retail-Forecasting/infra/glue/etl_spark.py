@@ -17,6 +17,11 @@ Paramètres de job attendus : ``--BUCKET`` (obligatoire), ``--TARGET`` (optionne
 défaut ``curated/sales/`` — le dossier lu par le Training Job ; le Parquet
 historique reste disponible dans ``raw/historique/`` pour reconstruire un
 ``curated/`` propre avec ``make etl``).
+
+Pour l'inférence quotidienne, ``--BASE_ACTIVE true`` ajoute l'historique
+curated référencé par ``deployment/active.json`` aux seuls nouveaux événements
+livrés par Firehose. Le CSV importé sert alors exclusivement de zone de
+staging/replay : il ne remplace jamais l'historique du modèle actif.
 """
 
 import sys
@@ -66,7 +71,7 @@ def resolve_args(argv):
             if index + 1 == len(argv) or argv[index + 1].startswith("--"):
                 argv[index] = token + "=__NONE__"
     names = ["JOB_NAME", "BUCKET"]
-    for name in ("TARGET", "HISTORY_SOURCE", "SALES_SOURCE"):
+    for name in ("TARGET", "HISTORY_SOURCE", "SALES_SOURCE", "BASE_ACTIVE"):
         if any(arg == "--" + name or arg.startswith("--" + name + "=") for arg in argv):
             names.append(name)
     resolved = getResolvedOptions(argv, names)
@@ -78,7 +83,7 @@ def resolve_args(argv):
 
 args = resolve_args(sys.argv)
 # Les imports réels gardent les quantités décimales ; le contrat historique reste inchangé.
-if "HISTORY_SOURCE" in args:
+if "HISTORY_SOURCE" in args or args.get("BASE_ACTIVE", "").lower() == "true":
     SCHEMA["units"] = "float"
 sc = SparkContext.getOrCreate()
 glue_context = GlueContext(sc)
@@ -90,6 +95,21 @@ bucket = args["BUCKET"]
 batches_path = args.get("SALES_SOURCE", f"s3://{bucket}/raw/sales/")
 history_path = args.get("HISTORY_SOURCE", f"s3://{bucket}/raw/historique/")
 target = f"s3://{bucket}/{args.get('TARGET', 'curated/sales/').lstrip('/')}"
+
+
+def active_history_path():
+    """Résout l'instantané immutable du modèle actif, jamais un préfixe deviné."""
+    import boto3
+    import json
+
+    body = boto3.client("s3").get_object(
+        Bucket=bucket, Key="deployment/active.json"
+    )["Body"].read()
+    manifest = json.loads(body)
+    prefix = manifest.get("curated_prefix", "")
+    if not prefix.startswith("real/") or not prefix.endswith("/curated/sales/"):
+        raise ValueError("le manifeste actif ne référence pas un historique réel immutable")
+    return f"s3://{bucket}/{prefix}"
 
 
 _TYPES = {
@@ -130,6 +150,7 @@ def align(df):
 
 
 frames = []
+incoming = []
 
 # 1. micro-lots du flux Kafka (JSONL gzip : Spark gère le .gz nativement).
 #    Firehose range les objets sous ``AAAA/MM/JJ/HH/`` : sans listing récursif,
@@ -147,19 +168,46 @@ if batches_path and has_objects(batches_path):
         n = batches.count()
     print(f"[glue] lots Kafka lus : {n:,} lignes ({batches_path})")
     if n:
-        frames.append(align(batches))
+        cleaned = align(batches)
+        frames.append(cleaned)
+        incoming.append(cleaned)
 else:
     print(f"[glue] aucun lot Kafka sous {batches_path}")
 
-# 2. historique Parquet (rejeu initial du catalogue)
+# 2. historique Parquet (initial, ou snapshot actif pour l'inférence incrémentale)
 if has_objects(history_path):
     history = spark.read.parquet(history_path)
     n = history.count()
     print(f"[glue] historique lu : {n:,} lignes ({history_path})")
     if n:
-        frames.append(align(history))
+        cleaned = align(history)
+        frames.append(cleaned)
+        incoming.append(cleaned)
 else:
     print(f"[glue] aucun historique sous {history_path}")
+
+if args.get("BASE_ACTIVE", "").lower() == "true":
+    active_path = active_history_path()
+    if not has_objects(active_path):
+        raise RuntimeError(f"historique du manifeste actif introuvable : {active_path}")
+    active = spark.read.parquet(active_path)
+    n = active.count()
+    print(f"[glue] historique actif lu : {n:,} lignes ({active_path})")
+    if n:
+        active_clean = align(active)
+        if not incoming:
+            raise ValueError("delta quotidien absent : aucune vente à ajouter à l'historique actif")
+        delta = incoming[0]
+        for extra in incoming[1:]:
+            delta = delta.unionByName(extra)
+        boundary = active_clean.agg(F.max("date").alias("active"))
+        delta_bounds = delta.agg(F.min("date").alias("first"), F.max("date").alias("last"))
+        check = boundary.crossJoin(delta_bounds).collect()[0]
+        if check["first"] != check["last"]:
+            raise ValueError("le delta d'inférence doit contenir exactement une journée de ventes")
+        if check["first"] <= check["active"]:
+            raise ValueError("le delta d'inférence doit être postérieur au dernier jour de l'historique actif")
+        frames.append(active_clean)
 
 if not frames:
     raise RuntimeError(f"aucune source exploitable sous s3://{bucket}/raw/")

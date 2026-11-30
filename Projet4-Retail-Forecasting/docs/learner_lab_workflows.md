@@ -24,15 +24,18 @@ font échouer l'import avant écriture. Les ventes décimales sont conservées.
 Prévoir au moins six mois d'historique et la couverture journalière des séries
 actives ; les dates absentes ne deviennent jamais des ventes nulles.
 
-ImportCSV écrit dans `real/<mode>/<nom-exécution>/raw/historique/`, sans appel
-Firehose. RunETL lit uniquement cet instantané, désactive la lecture
-du flux synthétique et écrit dans le dossier `curated/sales/` du même run.
+Pour training, ImportCSV écrit l'historique complet dans
+`real/training/<nom-exécution>/raw/historique/`. Pour inference, il écrit
+uniquement le delta quotidien dans `real/inference/<nom-exécution>/raw/daily-delta/`.
+Le delta doit contenir une date unique strictement postérieure au dernier jour
+du manifeste actif. Glue lit alors ce snapshot actif et lui ajoute le delta,
+puis écrit un nouveau dossier `curated/sales/` immutable pour le run.
 Le Processing pilote transmet ce préfixe au SageMaker Pipeline et au Batch
 Transform ; `deployment/active.json` conserve le préfixe avec les prévisions.
 Le dashboard relit l'historique de ce même manifeste. L'inférence CSV exige un
 modèle actif de profil réel ; le premier entraînement doit donc réussir avant
-la première inférence. Un nouveau CSV d'inférence doit contenir aussi le passé
-nécessaire aux lags, pas uniquement la nouvelle journée.
+la première inférence. Elle reçoit la nouvelle journée, pas l'historique complet :
+les lags proviennent du snapshot curated actif.
 
 Le profil `median_calendar_real_v1` conserve la régression médiane et les
 P10/P90 mais exclut le calendrier des jours fériés du simulateur. Les profils
@@ -116,8 +119,12 @@ instructions de nettoyage dans le README.
 Après import du CSV, `ReplayKafka` attend un job Processing qui pilote le replay
 sur EC2 via SSM. Le dernier jour observé traverse un topic Kafka unique, le pont
 DirectPut et un Firehose temporaire. Les objets S3 sont vérifiés contre les
-événements attendus avant le succès de cette étape. `StreamingETL` lit ces objets
-et l'historique isolé du même run, puis `Lifecycle` entraîne/prévoit et publie.
+événements attendus avant le succès de cette étape. Pour training,
+`StreamingETL` lit ces objets et l'historique isolé du même run, puis
+`Lifecycle` entraîne/prévoit et publie. Pour inference, Glue lit les objets
+Firehose et le snapshot du manifeste actif, puis les états explicites
+`PrepareInferenceFeatures` et `BatchInference` préparent les lags et exécutent
+Batch Transform sans réentraîner le modèle.
 Preuve : `real/<mode>/<execution>/proof/streaming.json`.
 
 Il s'agit de transport simulé de ventes observées ; aucun nouveau jour n'est

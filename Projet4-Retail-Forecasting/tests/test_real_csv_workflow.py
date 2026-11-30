@@ -28,11 +28,18 @@ def test_csv_workflow_imports_isolated_history_without_streaming(mode):
     assert etl['--SALES_SOURCE'] == '__NONE__'
     assert f'real/{mode}/' in etl['--TARGET.$']
     assert '$$.Execution.Name' in etl['--TARGET.$']
-    env = states['Lifecycle']['Parameters']['Environment']
+    lifecycle = states['Lifecycle'] if mode == 'training' else states['PrepareInferenceFeatures']
+    env = lifecycle['Parameters']['Environment']
     assert env['CURATED_PREFIX.$'] == etl['--TARGET.$']
     assert env['MODEL_PROFILE'] == REAL_PROFILE
-    assert states['RunETL']['Next'] == 'Lifecycle'
-    assert states['Lifecycle']['Parameters']['AppSpecification']['ContainerArguments'] == [mode]
+    assert states['RunETL']['Next'] == ('Lifecycle' if mode == 'training' else 'PrepareInferenceFeatures')
+    if mode == 'training':
+        assert lifecycle['Parameters']['AppSpecification']['ContainerArguments'] == [mode]
+    else:
+        assert 'daily-delta' in load['Arguments']['--TARGET.$']
+        assert etl['--BASE_ACTIVE'] == 'true'
+        assert states['PrepareInferenceFeatures']['Next'] == 'BatchInference'
+        assert states['BatchInference']['End'] is True
     assert states['ImportCSV']['ResultPath'] is None
 
 
@@ -53,8 +60,7 @@ def test_csv_runtime_settings_are_loaded_explicitly():
     assert settings.model_profile == REAL_PROFILE
 
 
-@pytest.mark.parametrize('mode', ['training', 'inference'])
-def test_lifecycle_carries_real_snapshot_into_publication(monkeypatch, mode):
+def test_training_lifecycle_carries_real_snapshot_into_publication(monkeypatch):
     from infra.sagemaker import launch, lifecycle, recovery, register
     sm = Mock()
     monkeypatch.setattr(launch, '_sm_client', lambda: sm)
@@ -64,7 +70,7 @@ def test_lifecycle_carries_real_snapshot_into_publication(monkeypatch, mode):
     previous = {'model_package_arn': 'active-package', 'feature_profile': REAL_PROFILE,
                 'curated_prefix': 'real/training/original/curated/sales/'}
     monkeypatch.setattr(lifecycle, 'read_active', lambda *a, **kw: (previous, 'etag'))
-    prefix = 'real/' + mode + '/new-run/curated/sales/'
+    prefix = 'real/training/new-run/curated/sales/'
     monkeypatch.setattr(lifecycle, 'SETTINGS', replace(SETTINGS, curated_prefix=prefix))
     forecast = Mock(return_value={'curated_prefix': prefix})
     monkeypatch.setattr(lifecycle, 'run_forecast', forecast)
@@ -72,7 +78,7 @@ def test_lifecycle_carries_real_snapshot_into_publication(monkeypatch, mode):
     monkeypatch.setattr(inference_outputs, 'finalize_candidate', lambda s3, candidate: candidate)
     publish = Mock()
     monkeypatch.setattr(lifecycle, 'publish', publish)
-    lifecycle.run(mode, 'evaluated' if mode == 'training' else None)
+    lifecycle.run('training', 'evaluated')
     assert forecast.call_args.kwargs['curated_prefix'] == prefix
     assert publish.call_args.args[1]['curated_prefix'] == prefix
 
@@ -85,13 +91,12 @@ def test_daily_inference_reuses_active_snapshot_not_synthetic_history(monkeypatc
     monkeypatch.setattr(lifecycle, 'SETTINGS', replace(SETTINGS, curated_prefix='curated/sales/'))
     monkeypatch.setattr(lifecycle, 'read_active', lambda *a, **kw: (
         {'model_package_arn': 'real-package', 'curated_prefix': prefix}, 'etag'))
-    forecast = Mock(return_value={})
-    monkeypatch.setattr(lifecycle, 'run_forecast', forecast)
-    monkeypatch.setattr(lifecycle, 'publish', Mock())
-    from infra.aws import inference_outputs
-    monkeypatch.setattr(inference_outputs, 'finalize_candidate', lambda s3, candidate: candidate)
+    prepare, forecast = Mock(), Mock()
+    monkeypatch.setattr(lifecycle, 'prepare_inference', prepare)
+    monkeypatch.setattr(lifecycle, 'forecast_prepared', forecast)
     lifecycle.run('inference')
-    assert forecast.call_args.kwargs['curated_prefix'] == prefix
+    assert prepare.call_args.kwargs['curated_prefix'] == prefix
+    assert forecast.call_count == 1
 
 
 @pytest.mark.parametrize('script,names', [

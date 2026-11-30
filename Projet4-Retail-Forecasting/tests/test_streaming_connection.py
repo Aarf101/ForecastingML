@@ -27,10 +27,18 @@ def test_streaming_graph_waits_for_delivery_before_isolated_glue(mode):
     assert "i-test" in args and "'streaming'" in args
     assert f"real/{mode}/" in args and "$$.Execution.Name" in args
     etl = states["StreamingETL"]["Parameters"]["Arguments"]
-    assert etl["--HISTORY_SOURCE.$"] == states["ImportCSV"]["Parameters"]["Arguments"]["--TARGET.$"]
     assert "/raw/sales/" in etl["--SALES_SOURCE.$"]
-    assert etl["--TARGET.$"] == states["Lifecycle"]["Parameters"]["Environment"]["CURATED_PREFIX.$"]
-    assert states["StreamingETL"]["Next"] == "Lifecycle"
+    lifecycle = states["Lifecycle"] if mode == "training" else states["PrepareInferenceFeatures"]
+    assert etl["--TARGET.$"] == lifecycle["Parameters"]["Environment"]["CURATED_PREFIX.$"]
+    if mode == "training":
+        assert etl["--HISTORY_SOURCE.$"] == states["ImportCSV"]["Parameters"]["Arguments"]["--TARGET.$"]
+        assert states["StreamingETL"]["Next"] == "Lifecycle"
+    else:
+        assert etl["--BASE_ACTIVE"] == "true"
+        assert "--HISTORY_SOURCE.$" not in etl
+        assert states["StreamingETL"]["Next"] == "PrepareInferenceFeatures"
+        assert states["PrepareInferenceFeatures"]["Next"] == "BatchInference"
+        assert "'--single-day'" in args
     assert states["CheckStreaming"]["Default"] == "RunETL"
     # Tous les états doivent être atteignables : validation statique ASL.
     pending, reached = [graph["StartAt"]], set()

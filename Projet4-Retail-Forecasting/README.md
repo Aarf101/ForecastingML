@@ -36,10 +36,10 @@ starts no data-processing jobs and leaves schedules disabled.
    SageMaker Pipeline for features, training, independent evaluation and the
    WAPE gate. Only a successful full run publishes forecasts, after output quality checks,
    Athena KPIs and the optional AI report.
-4. For a later CSV, start **retail-csv-inference** with the same JSON structure.
-   Supply updated historical data, including the past observations needed for
-   lags; a file containing only the newest day is insufficient. This uses the
-   active real-data model without retraining.
+4. For a later daily sales file, start **retail-csv-inference**. Upload a CSV
+   containing **only one new observed day**, later than the active model's last
+   date, and use the same mapping. This uses the active real-data model without
+   retraining; Glue merges the new day with the active curated history.
 5. Open the dashboard on AWS. From a configured terminal outside a notebook
    being created, this command creates the dashboard notebook if absent and
    configures its startup:
@@ -56,8 +56,10 @@ starts no data-processing jobs and leaves schedules disabled.
 
 Use comma-separated CSV with ISO dates (`YYYY-MM-DD`). The CSV must contain daily sales with **date, store_id, item_id, units** (or mapped
 names), one total per series/day. Decimal nonnegative quantities are supported.
-Use at least six months of history with sufficient daily coverage for all active
-series. Missing dates remain unknown. Optional fields receive documented
+For **training**, use at least six months of history with sufficient daily
+coverage for all active series. For **inference**, use a single new observed
+day for those same series; the prior history comes from the active snapshot.
+Missing dates remain unknown. Optional fields receive documented
 fallbacks; no future holiday calendar is invented. Contradictory duplicate daily
 records, invalid required values and negative returns are rejected.
 
@@ -124,7 +126,7 @@ Dans Step Functions → `retail-csv-training`, lancer le fichier Favorita avec :
 }
 ```
 
-Le workflow suit **ImportCSV → CheckStreaming → ReplayKafka → StreamingETL →
+Le workflow training suit **ImportCSV → CheckStreaming → ReplayKafka → StreamingETL →
 Lifecycle**. Le dernier jour observé est rejoué depuis le Parquet normalisé,
 sans inventer de ventes : Kafka → pont DirectPut → Firehose → S3. Le reste du
 CSV fournit l'historique. Il s'agit d'une simulation de flux à partir de ventes
@@ -143,8 +145,12 @@ exécutions suivantes. Un arrêt forcé du worker peut empêcher son nettoyage :
 contrôler les streams `retail-replay-*` après une interruption.
 
 Avec `streaming: false` ou sans ce champ, le parcours reste CSV direct.
-Le même choix fonctionne avec `retail-csv-inference` après un entraînement réel
-réussi, en fournissant l'historique actualisé complet.
+Après un entraînement réel réussi, l'inférence reçoit un fichier delta d'une
+seule journée. Avec `"streaming": true`, son parcours est **ImportCSV →
+ReplayKafka → StreamingETL → PrepareInferenceFeatures → BatchInference** : le
+CSV ne sert qu'au staging du jour, Kafka/Firehose livre les événements, Glue les
+fusionne au snapshot actif, puis Batch Transform prédit J+1 à J+16. Un delta
+daté au plus tard comme l'historique actif est refusé.
 
 Les commandes avancées `aws-firehose-up`, `kafka-up/run` et les machines
 `retail-training/inference` restent disponibles pour l'ancien replay canonique
@@ -165,8 +171,9 @@ reste à effectuer.
 ## Inférence quotidienne, qualité et rapports
 
 Après un premier entraînement réel **réussi**, `retail-csv-inference` utilise le
-modèle actif sans réentraînement. Fournir le CSV historique actualisé complet ;
-rejouer un CSV inchangé ne crée pas de nouvelles observations ni de nouvelles dates.
+modèle actif sans réentraînement. Fournir un CSV delta contenant une seule date
+strictement postérieure au dernier jour de l'historique actif ; rejouer le CSV
+d'entraînement complet est volontairement refusé.
 
 Pour configurer le parcours quotidien Favorita avec Kafka/Firehose :
 
@@ -193,7 +200,7 @@ arrêt après la tentative. Une instance déjà active reste active. Une instanc
 terminée exige une nouvelle préparation. Un arrêt brutal du pilote exige un
 contrôle manuel des ressources.
 
-Dans `Lifecycle`, après Batch Transform et **avant** la publication atomique :
+Dans `BatchInference`, après Batch Transform et **avant** la publication atomique :
 
 1. Contrôles des 16 horizons par série, dates, nombres de lignes, valeurs finies,
    non négatives, version unique et intervalles ; rapport S3

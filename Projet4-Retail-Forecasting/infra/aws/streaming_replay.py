@@ -21,12 +21,18 @@ from retail_forecast.ingest.storage import s3_client
 logger = logging.getLogger(__name__)
 
 
-def latest_sales(client, history):
-    """Ne conserve que le dernier jour global, même sur plusieurs partitions."""
+def latest_sales(client, history, *, require_single_day=False):
+    """Ne conserve que le dernier jour global, même sur plusieurs partitions.
+
+    Un delta d'inférence doit représenter une seule journée observée. Refuser
+    plusieurs jours évite de perdre silencieusement les plus anciens lors du
+    replay Kafka, qui transporte volontairement le dernier jour du CSV.
+    """
     root = f"s3://{SETTINGS.bucket}/"
     if not history.startswith(root + "real/"):
         raise ValueError("historique réel du bucket du projet requis")
     latest = pd.DataFrame()
+    min_date = max_date = None
     for page in client.get_paginator("list_objects_v2").paginate(
         Bucket=SETTINGS.bucket, Prefix=history[len(root):]
     ):
@@ -38,11 +44,16 @@ def latest_sales(client, history):
             if frame.empty:
                 continue
             frame["date"] = pd.to_datetime(frame["date"])
+            file_min, file_max = frame.date.min(), frame.date.max()
+            min_date = file_min if min_date is None else min(min_date, file_min)
+            max_date = file_max if max_date is None else max(max_date, file_max)
             frame = frame.loc[frame.date == frame.date.max()]
             latest = pd.concat([latest, frame], ignore_index=True)
             latest = latest.loc[latest.date == latest.date.max()]
     if latest.empty:
         raise ValueError("historique Parquet vide : aucun replay possible")
+    if require_single_day and min_date != max_date:
+        raise ValueError("le delta d'inférence doit contenir exactement une journée de ventes")
     return latest.reset_index(drop=True)
 
 
@@ -79,7 +90,7 @@ def wait_delivery(client, prefix, expected, timeout=600, poll=10):
         time.sleep(poll)
 
 
-def worker(history, output):
+def worker(history, output, *, require_single_day=False):
     """Sur EC2 : produit, transporte, vérifie la livraison puis supprime le stream temporaire."""
     import boto3
     from infra.aws import firehose_direct
@@ -88,7 +99,8 @@ def worker(history, output):
     if not output.startswith("real/") or not output.endswith("/raw/sales/"):
         raise ValueError("préfixe de livraison isolé requis")
     client = s3_client()
-    frame = latest_sales(client, history)
+    frame = (latest_sales(client, history, require_single_day=True)
+             if require_single_day else latest_sales(client, history))
     expected = {signature(producer.record_from_row(row)) for row in frame.to_dict("records")}
     run_id = uuid.uuid4().hex
     topic, stream = "retail-replay-" + run_id, "retail-replay-" + run_id
@@ -128,7 +140,7 @@ def worker(history, output):
             logger.exception("nettoyage du topic temporaire impossible : %s", topic)
 
 
-def coordinate(instance_id, history, output):
+def coordinate(instance_id, history, output, *, require_single_day=False):
     """Sur Processing : attend le replay SSM avant d'autoriser Glue à lire S3."""
     from infra.aws import ec2_kafka
 
@@ -139,7 +151,8 @@ def coordinate(instance_id, history, output):
     started_here = instance["State"]["Name"] == "stopped"
     command = shlex.join([
         "python3.11", "-m", "infra.aws.streaming_replay", "--worker",
-        "--history", history, "--output", output])
+        "--history", history, "--output", output,
+        *( ["--single-day"] if require_single_day else [] )])
     environment = shlex.join([
         "env", "PYTHONPATH=/opt/retail/src:/opt/retail",
         "S3_BUCKET=" + SETTINGS.bucket, "AWS_REGION=" + SETTINGS.region,
@@ -172,11 +185,14 @@ def main(argv=None):
     parser.add_argument("--history", required=True)
     parser.add_argument("--output", required=True)
     parser.add_argument("--worker", action="store_true")
+    parser.add_argument("--single-day", action="store_true",
+                        help="refuser un CSV delta qui couvre plusieurs jours")
     args = parser.parse_args(argv)
     if args.worker:
-        worker(args.history, args.output)
+        worker(args.history, args.output, require_single_day=args.single_day)
     elif args.instance_id:
-        coordinate(args.instance_id, args.history, args.output)
+        coordinate(args.instance_id, args.history, args.output,
+                   require_single_day=args.single_day)
     else:
         parser.error("--instance-id requis hors du worker EC2")
 

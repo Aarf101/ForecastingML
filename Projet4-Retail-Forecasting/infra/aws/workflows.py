@@ -78,13 +78,19 @@ def definition(mode, bundle_uri, bootstrap_uri):
 
 
 def csv_definition(mode, bundle_uri, bootstrap_uri, streaming_instance=None):
-    """Relie un CSV réel aux deux entrées du schéma, dans un instantané isolé."""
+    """Construit les parcours CSV réels.
+
+    Training reçoit un historique complet. Inference reçoit seulement le lot de
+    ventes du jour : celui-ci traverse Kafka/Firehose, puis Glue l'ajoute à
+    l'historique immutable du modèle actif avant la préparation des features.
+    """
     import copy
 
     bucket = SETTINGS.bucket
     prefix = f"real/{mode}/{{}}"
     curated = "States.Format('" + prefix + "/curated/sales/', $$.Execution.Name)"
-    history = "States.Format('s3://" + bucket + "/" + prefix + "/raw/historique/', $$.Execution.Name)"
+    raw_kind = "historique" if mode == "training" else "daily-delta"
+    history = "States.Format('s3://" + bucket + "/" + prefix + f"/raw/{raw_kind}/', $$.Execution.Name)"
     lifecycle = copy.deepcopy(definition(mode, bundle_uri, bootstrap_uri)["States"]["Lifecycle"])
     lifecycle["Parameters"]["Environment"].update({
         "CURATED_PREFIX.$": curated, "MODEL_PROFILE": "median_calendar_real_v1",
@@ -102,7 +108,8 @@ def csv_definition(mode, bundle_uri, bootstrap_uri, streaming_instance=None):
     sales = "States.Format('real/" + mode + "/{}/raw/sales/', $$.Execution.Name)"
     spec["ContainerArguments.$"] = (
         "States.Array('streaming', '--instance-id', '" + (streaming_instance or "unconfigured")
-        + "', '--history', " + history + ", '--output', " + sales + ")")
+        + "', '--history', " + history + ", '--output', " + sales
+        + (", '--single-day')" if mode == "inference" else ")"))
     replay["Parameters"]["Environment"].pop("CURATED_PREFIX.$")
     replay["Parameters"]["Environment"].pop("GENERATE_AI_REPORT.$")
     replay["Next"] = "StreamingETL"
@@ -111,6 +118,46 @@ def csv_definition(mode, bundle_uri, bootstrap_uri, streaming_instance=None):
             "--BUCKET": bucket, "--HISTORY_SOURCE.$": history,
             "--SALES_SOURCE.$": "States.Format('s3://" + bucket + "/real/" + mode + "/{}/raw/sales/', $$.Execution.Name)",
             "--TARGET.$": curated}}, "ResultPath": None, "Next": "Lifecycle"}
+    run_etl = {"Type": "Task", "Resource": "arn:aws:states:::glue:startJobRun.sync",
+        "Parameters": {"JobName": "retail-etl-raw-to-curated", "Arguments": {
+            "--BUCKET": bucket, "--HISTORY_SOURCE.$": history,
+            "--SALES_SOURCE": "__NONE__", "--TARGET.$": curated}},
+        "ResultPath": None, "Next": "Lifecycle"}
+
+    if mode == "inference":
+        # Les deux étapes restent visibles dans Step Functions, plutôt que
+        # cacher préparation et Batch Transform dans un unique Lifecycle.
+        context = "States.Format('inference/runs/{}/context.json', $$.Execution.Name)"
+        features = copy.deepcopy(lifecycle)
+        features.pop("End")
+        features["Parameters"]["ProcessingJobName.$"] = (
+            "States.Format('retail-features-{}', States.UUID())")
+        spec = features["Parameters"]["AppSpecification"]
+        spec.pop("ContainerArguments")
+        spec["ContainerArguments.$"] = (
+            "States.Array('inference-features', '--context-key', " + context + ")")
+        features["Next"] = "BatchInference"
+
+        batch = copy.deepcopy(lifecycle)
+        batch.pop("End")
+        batch["Parameters"]["ProcessingJobName.$"] = (
+            "States.Format('retail-batch-{}', States.UUID())")
+        spec = batch["Parameters"]["AppSpecification"]
+        spec.pop("ContainerArguments")
+        spec["ContainerArguments.$"] = (
+            "States.Array('inference-forecast', '--context-key', " + context + ")")
+        batch["End"] = True
+
+        # L'ETL quotidien lit le snapshot référencé par deployment/active.json
+        # et ajoute uniquement le delta journalier. Le CSV de staging n'est
+        # donc jamais interprété comme un nouvel historique complet.
+        streaming_etl["Parameters"]["Arguments"].pop("--HISTORY_SOURCE.$")
+        streaming_etl["Parameters"]["Arguments"]["--BASE_ACTIVE"] = "true"
+        streaming_etl["Next"] = "PrepareInferenceFeatures"
+        run_etl["Parameters"]["Arguments"]["--BASE_ACTIVE"] = "true"
+        run_etl["Next"] = "PrepareInferenceFeatures"
+        lifecycle = features
+
     graph = {"StartAt": "CheckSource", "TimeoutSeconds": SETTINGS.lifecycle_max_runtime_seconds + 5400, "States": {
         "CheckSource": {"Type": "Choice", "Choices": [{"And": [
             {"Variable": "$.source", "IsPresent": True},
@@ -138,12 +185,10 @@ def csv_definition(mode, bundle_uri, bootstrap_uri, streaming_instance=None):
             "Cause": "Déployer avec python -m infra.aws.workflows up --with-streaming"},
         "ReplayKafka": replay,
         "StreamingETL": streaming_etl,
-        "RunETL": {"Type": "Task", "Resource": "arn:aws:states:::glue:startJobRun.sync",
-            "Parameters": {"JobName": "retail-etl-raw-to-curated", "Arguments": {
-                "--BUCKET": bucket, "--HISTORY_SOURCE.$": history,
-                "--SALES_SOURCE": "__NONE__", "--TARGET.$": curated}},
-            "ResultPath": None, "Next": "Lifecycle"},
-        "Lifecycle": lifecycle}}
+        "RunETL": run_etl,
+        "Lifecycle" if mode == "training" else "PrepareInferenceFeatures": lifecycle}}
+    if mode == "inference":
+        graph["States"]["BatchInference"] = batch
     if streaming_instance:
         del graph["States"]["StreamingNotConfigured"]
     else:

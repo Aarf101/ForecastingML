@@ -108,6 +108,113 @@ def run_forecast(sm, s3, package_arn, run_id, *, curated_prefix=None):
             "historical_series": len(sales[["store_id", "item_id"]].drop_duplicates())}
 
 
+def prepare_inference(context_key, *, curated_prefix=None):
+    """Prépare les features d'un delta quotidien sans lancer de prédiction.
+
+    Le contexte S3 lie explicitement le modèle actif, le snapshot curated issu
+    de Glue et les lignes envoyées ensuite à Batch Transform. Cela permet à
+    Step Functions d'exposer les phases du diagramme séparément.
+    """
+    from infra.sagemaker import batch_transform as batch
+    from infra.sagemaker.launch import _sm_client
+
+    sm, s3 = _sm_client(), s3_client()
+    active, etag = read_active(s3)
+    if (SETTINGS.model_profile == "median_calendar_real_v1"
+            and active.get("feature_profile") != "median_calendar_real_v1"):
+        raise ValueError("entraîner d'abord un modèle réel avec retail-csv-training")
+    package_arn = active["model_package_arn"]
+    package = sm.describe_model_package(ModelPackageName=package_arn)
+    if package["ModelApprovalStatus"] != "Approved":
+        raise RuntimeError("le modèle actif n'est plus approuvé")
+    container = package["InferenceSpecification"]["Containers"][0]
+    metadata = batch.model_metadata(s3, container["ModelDataUrl"])
+    if sorted(metadata["horizons"]) != HORIZONS:
+        raise ValueError("le modèle doit couvrir chaque jour de J+1 à J+16")
+    if metadata.get("evaluation_protocol") != "rolling_origin_purged_v2":
+        raise ValueError("ancien protocole : réentraînement requis")
+
+    prefix = curated_prefix or active.get("curated_prefix") or SETTINGS.curated_prefix
+    sales = batch.read_curated(s3, prefix=prefix)
+    import pandas as pd
+    sales["date"] = pd.to_datetime(sales["date"])
+    rows = batch.build_inference_rows(sales, metadata["features"], HORIZONS,
+                                      levels=metadata["categorical_levels"])
+    current = sales[sales["date"] == sales["date"].max()]
+    if (rows[["store_id", "item_id"]].drop_duplicates().shape[0]
+            != current[["store_id", "item_id"]].drop_duplicates().shape[0]):
+        raise ValueError("couverture incomplète : séries absentes ou historique insuffisant")
+    if metadata.get("quantiles"):
+        rows["return_quantiles"] = True
+    input_key = context_key.removesuffix("context.json") + "features.jsonl"
+    batch.upload_rows(s3, rows, metadata["features"], input_key=input_key)
+    context = {
+        "manifest_etag": etag,
+        "active_manifest": {k: v for k, v in active.items() if k != "previous"},
+        "model_package_arn": package_arn,
+        "model_data_url": container["ModelDataUrl"],
+        "model_image": container["Image"],
+        "model_package_version": package["ModelPackageVersion"],
+        "curated_prefix": prefix,
+        "features": metadata["features"],
+        "metrics": metadata["metrics"],
+        "input_key": input_key,
+        "history_rows": len(sales),
+        "origin_date": sales["date"].max().strftime("%Y-%m-%d"),
+        "active_series": len(current[["store_id", "item_id"]].drop_duplicates()),
+        "historical_series": len(sales[["store_id", "item_id"]].drop_duplicates()),
+        "target": "observed_sales",
+        "point_statistic": metadata.get("point_statistic", "mean"),
+        "feature_profile": metadata.get("feature_profile", "legacy_l2"),
+    }
+    s3.put_object(Bucket=SETTINGS.bucket, Key=context_key,
+                  Body=json.dumps(context).encode(), ContentType="application/json")
+    return context
+
+
+def forecast_prepared(context_key):
+    """Exécute Batch Transform à partir des features préparées et publie le lot."""
+    from infra.sagemaker import batch_transform as batch
+    from infra.sagemaker.launch import _sm_client
+    import pandas as pd
+
+    sm, s3 = _sm_client(), s3_client()
+    context = json.loads(s3.get_object(Bucket=SETTINGS.bucket, Key=context_key)["Body"].read())
+    active, etag = read_active(s3)
+    if etag != context["manifest_etag"] or active.get("model_package_arn") != context["model_package_arn"]:
+        raise RuntimeError("le modèle actif a changé pendant la préparation ; relancer l'inférence")
+    package = sm.describe_model_package(ModelPackageName=context["model_package_arn"])
+    if package["ModelApprovalStatus"] != "Approved":
+        raise RuntimeError("le modèle actif n'est plus approuvé")
+    payload = s3.get_object(Bucket=SETTINGS.bucket, Key=context["input_key"])["Body"].read().decode()
+    rows = pd.DataFrame([json.loads(line) for line in payload.splitlines() if line.strip()])
+    if rows.empty:
+        raise ValueError("aucune feature préparée pour Batch Transform")
+    rows["date"] = pd.to_datetime(rows["date"])
+    rows["target_date"] = pd.to_datetime(rows["target_date"])
+    run_id = uuid.uuid4().hex
+    name = f"retail-transform-{run_id}"
+    batch.ensure_model(sm, name, context["model_image"], context["model_data_url"])
+    input_uri = f"s3://{SETTINGS.bucket}/{context['input_key']}"
+    batch.run_transform(sm, name, name, input_uri)
+    forecast_key = f"forecast/runs/{run_id}/forecast.parquet"
+    batch.collect_output(s3, rows, context["model_package_version"], name, forecast_key=forecast_key)
+    metrics = {key: sum(m[key] for m in context["metrics"].values()) / len(context["metrics"])
+               for key in ["test_wape", "baseline_wape", "test_bias"]}
+    for field in ["test_rmsle", "test_coverage_80", "test_pinball_p10", "test_pinball_p90", "test_interval_width"]:
+        if all(field in m for m in context["metrics"].values()):
+            metrics[field] = sum(m[field] for m in context["metrics"].values()) / len(context["metrics"])
+    candidate = {**{key: context[key] for key in [
+        "history_rows", "origin_date", "curated_prefix", "model_package_arn", "model_data_url",
+        "target", "point_statistic", "feature_profile", "active_series", "historical_series"]},
+        "metrics": metrics, "forecast_key": forecast_key, "run_id": run_id}
+    from infra.aws.inference_outputs import finalize_candidate
+    candidate = finalize_candidate(s3, candidate)
+    prior = {k: v for k, v in active.items() if k != "previous"}
+    publish(s3, candidate, prior, etag)
+    return candidate
+
+
 def run(mode, evaluated_execution=None):
     """Le mensuel entraîne ; le quotidien utilise exclusivement le modèle actif."""
     from infra.sagemaker.launch import _sm_client
@@ -147,7 +254,13 @@ def run(mode, evaluated_execution=None):
         if (SETTINGS.model_profile == "median_calendar_real_v1"
                 and previous.get("feature_profile") != "median_calendar_real_v1"):
             raise ValueError("entraîner d'abord un modèle réel avec retail-csv-training")
-        package_arn = previous["model_package_arn"]
+        prefix = SETTINGS.curated_prefix
+        if prefix == "curated/sales/" and previous.get("curated_prefix"):
+            prefix = previous["curated_prefix"]
+        context_key = f"inference/runs/{run_id}/context.json"
+        prepare_inference(context_key, curated_prefix=prefix)
+        forecast_prepared(context_key)
+        return
     # Une importation explicite utilise son instantané ; sinon reprendre celui du manifeste.
     prefix = SETTINGS.curated_prefix
     if mode != "training" and prefix == "curated/sales/" and previous.get("curated_prefix"):
