@@ -28,7 +28,7 @@ def s3_client(settings: Settings = SETTINGS):
     return boto3.client("s3", **kwargs)
 
 
-def ensure_bucket(client, bucket: str) -> None:
+def ensure_bucket(client, bucket: str, *, secure: bool = False) -> None:
     """Crée le bucket s'il n'existe pas — et seulement dans ce cas.
 
     Un ``except Exception`` attrapait aussi les erreurs de credentials : un
@@ -45,7 +45,16 @@ def ensure_bucket(client, bucket: str) -> None:
         code = exc.response.get("Error", {}).get("Code", "")
         status = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
         if code in {"404", "NoSuchBucket", "NotFound"} or status == 404:
-            client.create_bucket(Bucket=bucket)
+            request = {"Bucket": bucket}
+            if SETTINGS.region != "us-east-1":
+                request["CreateBucketConfiguration"] = {"LocationConstraint": SETTINGS.region}
+            client.create_bucket(**request)
+            if secure:
+                client.put_bucket_encryption(Bucket=bucket, ServerSideEncryptionConfiguration={
+                    "Rules": [{"ApplyServerSideEncryptionByDefault": {"SSEAlgorithm": "AES256"}}]})
+                client.put_public_access_block(Bucket=bucket, PublicAccessBlockConfiguration={
+                    "BlockPublicAcls": True, "IgnorePublicAcls": True,
+                    "BlockPublicPolicy": True, "RestrictPublicBuckets": True})
             return
         raise  # credentials, droits, région : on laisse remonter tel quel
 

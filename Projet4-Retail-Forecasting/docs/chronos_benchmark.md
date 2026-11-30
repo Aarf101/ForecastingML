@@ -1,5 +1,7 @@
 # Comparaison Chronos-2 / LightGBM
 
+> Archive de validation historique. Les lanceurs expérimentaux ont été retirés lors du nettoyage ; utiliser le README pour le parcours actuel.
+
 Cette expérience ne modifie ni le registre, ni `deployment/active.json`, ni les
 prévisions du dashboard. Chronos-2 est évalué sans fine-tuning.
 

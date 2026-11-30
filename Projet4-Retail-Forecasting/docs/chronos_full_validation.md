@@ -1,5 +1,7 @@
 # Chronos-2 — catalogue complet et validation AWS
 
+> Archive de validation historique. Les lanceurs expérimentaux ont été retirés lors du nettoyage ; utiliser le README pour le parcours actuel.
+
 Cette validation complète le [pilote à 120 séries](chronos_benchmark.md).
 Lors de cet essai, elle a conservé le modèle alors actif v7 : aucune écriture dans `deployment/active.json`,
 aucun changement de calendrier EventBridge, aucune approbation de registre.

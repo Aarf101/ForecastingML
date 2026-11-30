@@ -9,7 +9,7 @@ Préparation (à faire **avant** d'appuyer sur Record) :
 ```bash
 # 1. Notifications coupées, onglets fermés, zoom navigateur à 110 %
 # 2. Repo prêt : terminal dans /home/aarf101/projaws
-make test                       # doit afficher 48 passed
+make test                       # doit réussir
 # 3. Dashboard accessible (notebook démarré + streamlit lancé)
 # 4. Contexte AWS valide : AWS_PROFILE=lab aws sts get-caller-identity
 ```

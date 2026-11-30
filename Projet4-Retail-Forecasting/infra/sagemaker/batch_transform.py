@@ -1,20 +1,10 @@
-"""Batch Transform : applique le modèle approuvé et écrit ``forecast/``.
+"""Utilitaires Batch Transform : contrat d'entrée, exécution et sortie validée.
 
-Le job lit le **modèle approuvé du Model Registry** (pas un chemin en dur),
-fabrique les features d'inférence à partir de ``curated/``, envoie une ligne par
-``(série, horizon)`` au conteneur, puis reconstruit un Parquet propre dans
-``forecast/`` avec la version du modèle et la date d'exécution — c'est ce qui
-permet de savoir, plus tard, qui a produit quelle prévision.
-
-Usage::
-
-    python -m infra.sagemaker.batch_transform
-    python -m infra.sagemaker.batch_transform --horizons 1,7,14,28 --dry-run
+Le cycle de publication est piloté uniquement par infra.sagemaker.lifecycle.
 """
 
 from __future__ import annotations
 
-import argparse
 import io
 import json
 import math
@@ -299,65 +289,3 @@ def collect_output(s3, rows: pd.DataFrame, version: int, job_name: str, *, forec
     print(f"[transform] écrit s3://{SETTINGS.bucket}/{forecast_key} "
           f"({len(forecast):,} lignes)")
     return forecast
-
-
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Batch Transform -> forecast/")
-    parser.add_argument("--horizons", default=",".join(map(str, range(1, 17))))
-    parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument(
-        "--prepare-only",
-        action="store_true",
-        help="dépose seulement l'entrée du job (parcours console)",
-    )
-    args = parser.parse_args(argv)
-    horizons = [int(h) for h in args.horizons.split(",") if h.strip()]
-
-    sm, s3 = _sm_client(), s3_client()
-    model_url, image, version = approved_model(sm)
-    print(f"[transform] modèle approuvé v{version} : {model_url}")
-
-    metadata = model_metadata(s3, model_url)
-    features = metadata["features"]
-    if not set(horizons).issubset(metadata["horizons"]):
-        raise SystemExit("horizons demandés absents du modèle approuvé")
-    sales = read_curated(s3)
-    sales["date"] = pd.to_datetime(sales["date"])
-    rows = build_inference_rows(
-        sales, features, horizons, levels=metadata.get("categorical_levels")
-    )
-
-    if args.dry_run:
-        print(rows[["store_id", "item_id", "horizon", "target_date"]].head(6).to_string())
-        return 0
-
-    if args.prepare_only:
-        # Sert au parcours 100 % console : on dépose seulement l'entrée du job,
-        # puis on crée le modèle et le Batch Transform à la main dans la console.
-        uri = upload_rows(s3, rows, features)
-        print(f"[transform] entrée prête : {uri} ({len(rows):,} lignes)")
-        return 0
-
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-    model_name = f"retail-lgbm-v{version}-{stamp}"
-    ensure_model(sm, model_name, image, model_url)
-    job_name = f"retail-transform-{stamp}"
-    input_uri = upload_rows(
-        s3, rows, features, input_key=f"inference/input/{job_name}/features.jsonl"
-    )
-    run_transform(sm, job_name, model_name, input_uri)
-    forecast = collect_output(s3, rows, version, job_name)
-
-    preview = forecast.head(5)[
-        ["store_id", "item_id", "target_date", "horizon", "forecast_units"]
-    ]
-    print(preview.to_string(index=False))
-    print(
-        f"[transform] total {forecast['forecast_units'].sum():,.0f} unités prévues "
-        f"sur {forecast['target_date'].nunique()} dates cibles"
-    )
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

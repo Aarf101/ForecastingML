@@ -58,6 +58,6 @@ Le dashboard affiche les prévisions actives, le modèle, l'origine, les 16 hori
 
 La vue Athena forecast_active sélectionne le fichier désigné par le manifeste. Un nouveau run n'exige donc aucune modification de catalogue. Le navigateur réel vérifie le chargement et les graphiques du Streamlit hébergé ; la vidéo de deux minutes enregistre cette interface et ses interactions.
 
-Pour reproduire : make test ; make aws-workflows-up ; make aws-pipeline-run ; make aws-inference-run ; make athena ; make aws-dashboard. Le brief utilise make brief avec le backend Ollama démarré. Les exigences de dépendances et les limites du rôle Learner Lab sont décrites dans les runbooks.
+Pour reproduire : make test ; make aws-workflows-up ; make aws-training-run ; make aws-inference-run ; make athena ; make aws-dashboard. Le brief utilise make brief avec le backend Ollama démarré. Les exigences de dépendances et les limites du rôle Learner Lab sont décrites dans les runbooks.
 
 Après la validation, le notebook a été arrêté, l'endpoint de test supprimé et aucun job du projet n'est resté actif. Les deux horaires sont désactivés. La suite locale compte 150 tests réussis ; la vidéo dure exactement 120 secondes. Le lac S3, les modèles et le disque du notebook sont conservés : leur stockage peut continuer à être facturé. La répétition orale doit être effectuée par les étudiants avec le script de dix minutes fourni.

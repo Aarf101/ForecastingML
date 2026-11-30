@@ -17,7 +17,7 @@ Model Monitor et QuickSight restent des options de la cible, non démontrées.
 
 | # | Étape | Services | Rôle dans le projet |
 |---|-------|----------|---------------------|
-| ① | Sources | ventes synthétiques CSV/Parquet, simulateur POS | deux modes d'entrée : backfill historique et flux temps réel |
+| ① | Sources | ventes réelles CSV/Parquet, simulateur POS | deux modes d'entrée : backfill historique et flux temps réel |
 | ② | Ingestion | topic Kafka `sales.events` (**Redpanda** en local, **Kafka EC2** sur AWS), pont **Firehose DirectPut** | bus d'événements, micro-batch vers le lac de données |
 | ③ | Lake & ETL | **S3** `raw/` (JSON.gz) → **Glue ETL** PySpark via Step Functions (clean, dédup, typage) → **S3** `curated/` (Parquet, partitionné store/date) → **DDL Glue/Athena** | zone brute immuable + zone curée requêtable |
 | ④ | SageMaker ML | **Processing Job** (features) → **Training Job** (LightGBM global) + **HPO** → **Evaluation / ConditionStep** (WAPE) → **Model Registry** | pipeline reproductible avec porte de qualité |
@@ -93,7 +93,7 @@ peuvent continuer à être facturés.
 
 ```mermaid
 flowchart LR
-    A1["Ventes synthétiques CSV/Parquet"] --> B1
+    A1["Ventes réelles CSV/Parquet"] --> B1
     A2["POS event simulator"] --> B1
     B1["Kafka sales.events<br/>Redpanda / Kafka EC2"] --> B2["Pont Firehose DirectPut"]
     B2 --> C1["S3 raw/ JSON.gz"]
@@ -138,5 +138,3 @@ Le code ne change pas : seules les variables d'environnement changent.
 
 Vérifié de bout en bout : 2 000 événements → 4 objets gzip de 500 messages dans
 `s3://retail-forecast-local/raw/sales/ingest_date=…/` (`make e2e`).
-
-

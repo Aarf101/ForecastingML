@@ -1,5 +1,7 @@
 # LightGBM médian dans le pipeline principal
 
+> Archive de validation historique. Les lanceurs expérimentaux ont été retirés lors du nettoyage ; utiliser le README pour le parcours actuel.
+
 **Déployé et actif : v8.** Le workflow AWS complet a réussi, avec évaluation
 indépendante à **40,46 % de WAPE**, RMSLE **0,5134** et couverture P10/P90
 **79,22 %**. Les 19 200 prévisions publiées correspondent exactement à

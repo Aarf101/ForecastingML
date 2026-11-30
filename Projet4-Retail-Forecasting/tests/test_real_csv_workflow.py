@@ -21,7 +21,7 @@ def test_csv_workflow_imports_isolated_history_without_streaming(mode):
     assert states['CheckSource']['Default'] == 'InvalidSource'
     load = states['ImportCSV']['Parameters']
     assert load['JobName'] == 'retail-load-dataset'
-    assert load['Arguments']['--LIMIT'] == '0'
+    assert '--LIMIT' not in load['Arguments']
     assert load['Arguments']['--SOURCE.$'] == '$.request.source'
     etl = states['RunETL']['Parameters']['Arguments']
     assert load['Arguments']['--TARGET.$'] == etl['--HISTORY_SOURCE.$']
@@ -91,7 +91,7 @@ def test_daily_inference_reuses_active_snapshot_not_synthetic_history(monkeypatc
 
 
 @pytest.mark.parametrize('script,names', [
-    ('load_and_push.py', ['BUCKET', 'SOURCE', 'JOB_NAME', 'MAPPING', 'TARGET', 'LIMIT']),
+    ('import_csv.py', ['BUCKET', 'SOURCE', 'JOB_NAME', 'MAPPING', 'TARGET']),
     ('etl_spark.py', ['JOB_NAME', 'BUCKET', 'TARGET', 'HISTORY_SOURCE', 'SALES_SOURCE']),
 ])
 def test_glue_resolves_optional_arguments_independent_of_order(script, names):
@@ -173,36 +173,22 @@ def test_batch_default_history_follows_active_real_dataset(monkeypatch):
     assert client.get_paginator.return_value.paginate.call_args.kwargs['Prefix'] == prefix
 
 
-def test_csv_import_with_zero_limit_never_contacts_firehose():
-    path = Path(__file__).parents[1] / 'infra/glue/load_and_push.py'
-    tree = ast.parse(path.read_text())
-    # Exécute la branche réelle de livraison, avec aucun service disponible.
-    branch = next(node for node in tree.body if isinstance(node, ast.If)
-                  and isinstance(node.test, ast.Compare) and isinstance(node.test.left, ast.Name)
-                  and node.test.left.id == 'limit')
-    client = Mock(side_effect=AssertionError('Firehose interdit pour le CSV historique'))
-    from types import SimpleNamespace
-    exec(compile(ast.Module(body=[branch], type_ignores=[]), str(path), 'exec'),
-         {'limit': 0, 'boto3': SimpleNamespace(client=client)})
-    client.assert_not_called()
 
 
 def test_workflow_deployment_includes_csv_importer_and_both_csv_machines(monkeypatch):
     from types import SimpleNamespace
-    from infra.aws import orchestrate
+    from infra.aws import glue_jobs
     import boto3
     sfn = Mock()
     sfn.describe_state_machine.return_value = {}
     events = Mock()
     events.put_targets.return_value = {'FailedEntryCount': 0}
-    clients = {'stepfunctions': sfn, 'events': events, 'sts': Mock()}
+    clients = {'stepfunctions': sfn, 'events': events, 'sts': Mock(), 'glue': Mock()}
     clients['sts'].get_caller_identity.return_value = {'Account': '123456789012'}
     monkeypatch.setattr(boto3, 'client', lambda name, **kw: clients[name])
-    monkeypatch.setattr(orchestrate, '_clients', lambda: {})
-    monkeypatch.setattr(orchestrate, 'deploy_glue_job', Mock())
-    monkeypatch.setattr(orchestrate, 'deploy_lambda', Mock())
+    monkeypatch.setattr(glue_jobs, 'deploy_glue_job', Mock())
     loader = Mock()
-    monkeypatch.setattr(orchestrate, 'deploy_loader_job', loader)
+    monkeypatch.setattr(glue_jobs, 'deploy_loader_job', loader)
     monkeypatch.setattr(workflows, 'SETTINGS', replace(SETTINGS, bucket='test',
                         role_arn='arn:aws:iam::123456789012:role/LabRole', s3_endpoint_url=''))
     monkeypatch.setattr(workflows, 's3_client', Mock())

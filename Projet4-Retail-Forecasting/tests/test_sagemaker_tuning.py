@@ -72,7 +72,7 @@ def test_tuning_request_reads_same_code_and_data_as_launch():
         "s3://bucket-test/code/x.gz"
     )
     assert job["InputDataConfig"][0]["DataSource"]["S3DataSource"]["S3Uri"] == (
-        "s3://bucket-test/curated/"
+        f"s3://bucket-test/{tuning.SETTINGS.curated_prefix}"
     )
     assert job["OutputDataConfig"]["S3OutputPath"] == "s3://bucket-test/tuning/"
 
@@ -143,20 +143,6 @@ def test_evaluate_blocks_partial_or_invalid_metrics(tmp_path, monkeypatch, value
         evaluate_entry.main()
 
 
-def test_gate_decision_uses_mean_wape_and_falls_back():
-    """Les deux gates (Lambda et pipeline) comparent la même grandeur."""
-    from infra.sagemaker.register import gate_decision
-
-    # mean_wape prioritaire : 0,44 <= 0,45 alors que l'horizon 1 ferait pareil,
-    # mais 0,50 > 0,45 doit bloquer malgré un h=1 flatteur.
-    wape, approuve, statut = gate_decision(
-        {"mean_wape": 0.50, "test_wape": 0.39}, 0.45
-    )
-    assert (wape, approuve, statut) == (0.50, False, "PendingManualApproval")
-
-    # artefact ancien, sans mean_wape -> repli sur test_wape
-    wape, approuve, statut = gate_decision({"test_wape": 0.43}, 0.45)
-    assert (wape, approuve, statut) == (0.43, True, "Approved")
 
 
 def test_boto_session_falls_back_when_profile_missing(monkeypatch):

@@ -39,7 +39,6 @@ from retail_forecast.config import SETTINGS
 REGION = SETTINGS.region
 TAG = "retail-kafka"
 SG_NAME = "retail-kafka-sg"
-KEY_NAME = "retail-kafka"  # nom logique, pas de paire de clés (accès via SSM)
 AMI_PARAM = "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
 
 # Kafka 3.9 (distribution Confluent de Kafka) en mode KRaft mono-nœud.
@@ -295,6 +294,11 @@ echo bootstrap-ok
 
 def bootstrap(instance_id: str, bucket: str) -> str:
     """Installe Python + dépendances et dépose le dépôt dans ``/opt/retail``."""
+    from infra.aws.workflows import bundle
+    from retail_forecast.ingest.storage import s3_client
+
+    # Même archive en liste blanche que les workflows, sans fichier .env.
+    s3_client().put_object(Bucket=bucket, Key="code/repo.tar.gz", Body=bundle())
     wait_ssm(instance_id)
     print("[ec2] pip install kafka-python boto3 pandas pyarrow + dépôt (2-3 min)…", flush=True)
     out = run_script(

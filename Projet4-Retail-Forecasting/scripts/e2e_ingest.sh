@@ -11,6 +11,9 @@ PY=".venv/bin/python"
 [ -x "$PY" ] || PY="python"
 [ -f .env ] || cp .env.example .env
 
+# Ce parcours local ne doit jamais utiliser les credentials ou le bucket AWS.
+export S3_ENDPOINT_URL=http://localhost:9090 AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test
+export AWS_SESSION_TOKEN= AWS_PROFILE= S3_BUCKET=retail-forecast-local
 N=${N:-3000}          # messages à rejouer
 BUCKET=${S3_BUCKET:-retail-forecast-local}
 
@@ -56,4 +59,3 @@ for k in keys:
 assert keys, "aucun objet écrit : vérifier le S3 local / le consumer"
 print("\\n[OK] Phase 3 validée : Kafka -> micro-lots gzip -> S3")
 PYEOF
-

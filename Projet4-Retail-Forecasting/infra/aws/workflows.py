@@ -38,7 +38,8 @@ def definition(mode, bundle_uri, bootstrap_uri):
                 'ContainerArguments': [mode]},
             'Environment': {'S3_BUCKET': SETTINGS.bucket, 'AWS_REGION': SETTINGS.region,
                 'SAGEMAKER_ROLE_ARN': SETTINGS.role_arn,
-                'WAPE_THRESHOLD': str(SETTINGS.wape_threshold), 'S3_ENDPOINT_URL': ''},
+                'WAPE_THRESHOLD': str(SETTINGS.wape_threshold), 'S3_ENDPOINT_URL': '',
+                'MODEL_PROFILE': SETTINGS.model_profile},
             'ProcessingResources': {'ClusterConfig': {'InstanceCount': 1,
                 'InstanceType': 'ml.m5.large', 'VolumeSizeInGB': 30}},
             'StoppingCondition': {'MaxRuntimeInSeconds': 10500},
@@ -102,7 +103,7 @@ def csv_definition(mode, bundle_uri, bootstrap_uri):
             "Parameters": {"JobName": "retail-load-dataset", "Arguments": {
                 "--BUCKET": bucket, "--SOURCE.$": "$.request.source",
                 "--MAPPING.$": "$.request.mapping", "--SET.$": "$.request.constants",
-                "--LIMIT": "0", "--TARGET.$": history}},
+                "--TARGET.$": history}},
             "ResultPath": None, "Next": "RunETL"},
         "RunETL": {"Type": "Task", "Resource": "arn:aws:states:::glue:startJobRun.sync",
             "Parameters": {"JobName": "retail-etl-raw-to-curated", "Arguments": {
@@ -115,7 +116,7 @@ def csv_definition(mode, bundle_uri, bootstrap_uri):
 def deploy():
     """Réutilise LabRole ; ne crée aucun rôle IAM ni job de calcul."""
     import boto3
-    from infra.aws.orchestrate import _clients, deploy_glue_job, deploy_lambda, deploy_loader_job
+    from infra.aws.glue_jobs import deploy_glue_job, deploy_loader_job
 
     if not SETTINGS.role_arn or not SETTINGS.bucket or SETTINGS.s3_endpoint_url:
         raise ValueError('configurer le bucket AWS, LabRole et S3_ENDPOINT_URL vide')
@@ -125,10 +126,9 @@ def deploy():
     s3.put_object(Bucket=SETTINGS.bucket, Key=f'{prefix}/runtime.tar.gz', Body=payload)
     bootstrap = Path(__file__).parents[1] / 'sagemaker/lifecycle_bootstrap.py'
     s3.put_object(Bucket=SETTINGS.bucket, Key=f'{prefix}/bootstrap.py', Body=bootstrap.read_bytes())
-    clients = _clients()
+    clients = {"glue": boto3.client("glue", region_name=SETTINGS.region)}
     deploy_glue_job(clients, SETTINGS.role_arn)
     deploy_loader_job(clients, SETTINGS.role_arn)
-    deploy_lambda(clients, SETTINGS.role_arn)
     sfn = boto3.client('stepfunctions', region_name=SETTINGS.region)
     events = boto3.client('events', region_name=SETTINGS.region)
     try:

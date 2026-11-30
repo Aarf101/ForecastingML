@@ -131,24 +131,6 @@ def test_llm_prompt_does_not_invent_quality_or_volatility(monkeypatch):
     )
 
 
-def test_lambda_gate_checks_all_horizons(monkeypatch):
-    import importlib
-    from unittest.mock import Mock, patch
-
-    with patch("boto3.client", return_value=Mock()):
-        gate = importlib.import_module("infra.lambda.register_model")
-    monkeypatch.setattr(gate, "_sm", Mock())
-    gate._sm.create_model_package.return_value = {"ModelPackageArn": "arn:test"}
-    monkeypatch.setattr(gate, "_metrics", lambda bucket, job: {
-        "test_wape": 0.3, "mean_wape": 0.6, "baseline_wape": 0.7
-    })
-    result = gate.lambda_handler({"bucket": "b", "training_job": "j", "threshold": 0.45})
-    assert result["approved"] is False
-    assert result["wape"] == 0.6
-    # Un seuil strict de zéro doit rester zéro.
-    assert gate.lambda_handler({"bucket": "b", "training_job": "j", "threshold": 0})[
-        "threshold"
-    ] == 0
 
 
 def test_dashboard_reads_glue_partitions(monkeypatch):

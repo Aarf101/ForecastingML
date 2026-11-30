@@ -41,6 +41,11 @@ def _load_dotenv() -> None:
             os.environ.pop(key)
 
 
+def clear_missing_aws_profile() -> None:
+    """Retire la sélection d'un profil dont l'absence a déjà été constatée."""
+    os.environ.pop("AWS_PROFILE", None)
+
+
 @dataclass(frozen=True)
 class Settings:
     """Paramètres figés, construits depuis l'environnement."""
@@ -52,17 +57,13 @@ class Settings:
     s3_endpoint_url: str
     s3_access_key: str
     s3_secret_key: str
-    ingest_backend: str
     kafka_bootstrap: str
     kafka_topic: str
-    forecast_horizon: int
-    model_name: str
     wape_threshold: float
     llm_provider: str
     llm_endpoint: str
     ollama_model: str
     ollama_base_url: str
-    bedrock_model_id: str
     curated_prefix: str = "curated/sales/"
     model_profile: str = "median_calendar_v1"
 
@@ -80,19 +81,13 @@ class Settings:
             s3_endpoint_url=e.get("S3_ENDPOINT_URL", ""),
             s3_access_key=e.get("AWS_ACCESS_KEY_ID", ""),
             s3_secret_key=e.get("AWS_SECRET_ACCESS_KEY", ""),
-            ingest_backend=e.get("INGEST_BACKEND", "kafka").lower(),
             kafka_bootstrap=e.get("KAFKA_BOOTSTRAP", "localhost:19092"),
             kafka_topic=e.get("KAFKA_TOPIC", "sales.events"),
-            forecast_horizon=int(e.get("FORECAST_HORIZON", "16")),
-            model_name=e.get("MODEL_NAME", "lgbm-global"),
             wape_threshold=float(e.get("WAPE_THRESHOLD", "0.30")),
             llm_provider=e.get("LLM_PROVIDER", "ollama").lower(),
             llm_endpoint=e.get("LLM_ENDPOINT", "retail-llm-hf"),
             ollama_model=e.get("OLLAMA_MODEL", "qwen2.5:3b"),
             ollama_base_url=e.get("OLLAMA_BASE_URL", "http://localhost:11434"),
-            bedrock_model_id=e.get(
-                "BEDROCK_MODEL_ID", "anthropic.claude-3-haiku-20240307-v1:0"
-            ),
         )
 
     # ---- helpers S3 -----------------------------------------------------

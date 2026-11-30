@@ -1,65 +1,21 @@
-"""SageMaker Pipeline : features -> entraînement -> évaluation -> gate -> registre.
+"""SageMaker Pipeline : features, entraînement, évaluation, gate et registre.
 
-Répond au point « Mise en place de SageMaker Pipelines » du sujet. C'est la
-version *managée par SageMaker* de ce que ``infra/aws/orchestrate.py`` fait avec
-Step Functions : ici les étapes, les dépendances et les conditions sont décrites
-en Python, et SageMaker les exécute lui-même.
-
-Le graphe ::
-
-    PreprocessFeatures  (Processing Job : features calculées UNE fois)
-           │  features.parquet -> s3://<bucket>/features/<execution-id>/
-           ▼
-    TrainLightGBM  (Training Job, conteneur SKLearn managé)
-           │  model.tar.gz
-           ▼
-    EvaluateModel  (Processing Job : recalcule le WAPE sur la fenêtre de test)
-           │  evaluation.json  -> regression_metrics.test_wape.value
-           ▼
-    GateWAPE       (ConditionStep)
-           ├── WAPE <= seuil  -> RegisterModel (version Approved)
-           └── WAPE  > seuil  -> FailStep (échec explicite, rien n'est publié)
-
-L'étape ``PreprocessFeatures`` n'est pas décorative : sans elle les features sont
-recalculées par chaque consommateur (conteneur d'entraînement, client de Batch
-Transform, échantillon de l'endpoint). Si l'un d'eux change un paramètre
-(``LAGS``, ``ROLLS``), l'entraînement et l'inférence ne parlent plus le même
-espace de features — c'est le *train/serve skew*. Ici la définition vit à un seul
-endroit, et l'évaluation relit exactement la table de l'entraînement.
-
-Le déploiement (Batch Transform vers ``forecast/``) reste
-``infra/sagemaker/batch_transform.py`` : il n'a pas besoin d'être un step pour
-tourner, et le garder hors pipeline évite de payer une instance à chaque run.
-
-Seul module du dépôt qui utilise le SDK ``sagemaker`` (v2) : l'API des pipelines
-n'existe pas en boto3 pur de façon maintenable. Les autres scripts restent en
-boto3.
-
-Usage::
-
-    python -m infra.sagemaker.pipeline --dry-run        # définition JSON seule
-    python -m infra.sagemaker.pipeline --upsert         # crée/met à jour
-    python -m infra.sagemaker.pipeline --run --wait     # exécute et attend
-    python -m infra.sagemaker.pipeline --status         # dernières exécutions
+La construction est partagée par les workflows Step Functions ; les lancements
+passent par infra.aws.workflows, qui valide aussi l'inférence et la publication.
 """
 
 from __future__ import annotations
 
-import argparse
-import json
-import os
 import tempfile
-import time
 from pathlib import Path
 
 from infra.sagemaker.launch import (
     IMAGE,
     INSTANCE,
     MAX_RUNTIME,
-    _sm_client,
     build_tarball,
 )
-from retail_forecast.config import SETTINGS
+from retail_forecast.config import SETTINGS, clear_missing_aws_profile
 from retail_forecast.ingest.storage import s3_client
 
 PIPELINE_NAME = "retail-forecast-mlops"
@@ -104,7 +60,7 @@ def _boto_session():
             )
             # Sans ça, botocore relit AWS_PROFILE dans l'environnement et lève
             # de nouveau ProfileNotFound : la variable doit disparaître.
-            os.environ.pop("AWS_PROFILE", None)
+            clear_missing_aws_profile()
     return boto3.Session(region_name=SETTINGS.region)
 
 
@@ -359,169 +315,3 @@ def build_pipeline(threshold: float, horizons: str = ",".join(map(str, range(1, 
         steps=[step_preprocess, step_train, step_eval, step_gate],
         sagemaker_session=session,
     )
-
-
-def check_env() -> int:
-    """Vérifie les pré-requis du Learner Lab avant de dépenser quoi que ce soit.
-
-    Contrôle : identité, bucket (lecture + écriture), lecture des pipelines, et
-    existence du groupe de registre. L'écriture ``CreatePipeline`` n'est pas
-    testable sans créer un pipeline : elle est tentée à l'``--upsert``.
-    """
-    from botocore.exceptions import ClientError
-
-    session = _boto_session()
-    ok = True
-
-    ident = session.client("sts").get_caller_identity()
-    print(f"[check] compte {ident['Account']} · {ident['Arn']}")
-
-    s3 = session.client("s3")
-    try:
-        s3.put_object(Bucket=SETTINGS.bucket, Key="code/.check", Body=b"ok")
-        print(f"[check] bucket {SETTINGS.bucket} : écriture OK")
-    except ClientError as exc:
-        ok = False
-        print(f"[check] bucket {SETTINGS.bucket} : ECHEC {exc.response['Error']['Code']}")
-
-    sm = session.client("sagemaker")
-    for label, appel in (
-        ("sagemaker:ListPipelines", lambda: sm.list_pipelines(MaxResults=1)),
-        ("sagemaker:ListModelPackages",
-         lambda: sm.list_model_packages(
-             ModelPackageGroupName=MODEL_GROUP, MaxResults=1)),
-    ):
-        try:
-            appel()
-            print(f"[check] {label} : lecture OK")
-        except ClientError as exc:
-            ok = False
-            print(f"[check] {label} : ECHEC {exc.response['Error']['Code']}")
-
-    nom_role = SETTINGS.role_arn.rsplit("/", 1)[-1]
-    try:
-        session.client("iam").get_role(RoleName=nom_role)
-        print(f"[check] rôle {nom_role} : lisible")
-    except ClientError as exc:
-        ok = False
-        print(f"[check] rôle {nom_role} : ECHEC {exc.response['Error']['Code']}")
-
-    print("[check] " + ("prêt pour --upsert" if ok else "corriger les lignes ECHEC"))
-    print("[check] note : sagemaker:CreatePipeline ne sera réellement testé "
-          "qu'au premier --upsert")
-    return 0 if ok else 1
-
-
-def wait_execution(sm, arn: str, poll: int = 30) -> dict:
-    """Suit l'exécution et affiche l'état des étapes (dédupliqué par nom)."""
-    while True:
-        desc = sm.describe_pipeline_execution(PipelineExecutionArn=arn)
-        status = desc["PipelineExecutionStatus"]
-        etapes: dict[str, str] = {}
-        for step in desc.get("PipelineExecutionSteps", []):
-            etapes[step["StepName"]] = step["StepStatus"]
-        detail = " · ".join(f"{k}={v}" for k, v in etapes.items())
-        print(f"[pipeline] {status} · {detail}", flush=True)
-        if status in ("Succeeded", "Failed", "Stopped"):
-            return desc
-        time.sleep(poll)
-
-
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        description="SageMaker Pipeline : train -> eval -> gate WAPE -> registry."
-    )
-    parser.add_argument("--threshold", type=float, default=SETTINGS.wape_threshold,
-                        help="seuil WAPE du gate (défaut .env)")
-    parser.add_argument("--horizons", default=",".join(map(str, range(1, 17))))
-    parser.add_argument("--dry-run", action="store_true",
-                        help="affiche la définition JSON, n'envoie rien")
-    parser.add_argument("--upsert", action="store_true",
-                        help="crée ou met à jour le pipeline dans SageMaker")
-    parser.add_argument("--run", action="store_true",
-                        help="démarre une exécution (implique --upsert)")
-    parser.add_argument("--wait", action="store_true",
-                        help="attend la fin de l'exécution")
-    parser.add_argument("--status", action="store_true",
-                        help="affiche les dernières exécutions")
-    parser.add_argument("--check", action="store_true",
-                        help="vérifie les pré-requis du lab (bucket, IAM, registre)")
-    args = parser.parse_args(argv)
-
-    if not SETTINGS.bucket or not SETTINGS.role_arn:
-        raise SystemExit(
-            "S3_BUCKET et SAGEMAKER_ROLE_ARN doivent être renseignés (.env)"
-        )
-
-    if args.check:
-        return check_env()
-
-    if args.status:
-        sm = _sm_client()
-        try:
-            executions = sm.list_pipeline_executions(
-                PipelineName=PIPELINE_NAME, MaxResults=5, SortOrder="Descending"
-            )["PipelineExecutionSummaries"]
-        except sm.exceptions.ClientError:
-            print(f"[pipeline] {PIPELINE_NAME} n'existe pas encore (--upsert)")
-            return 1
-        for ex in executions:
-            print(f"  {ex['PipelineExecutionStatus']:<10} {ex['StartTime']}  "
-                  f"{ex['PipelineExecutionDisplayName']}")
-        return 0
-
-    pipeline = build_pipeline(args.threshold, args.horizons)
-
-    if args.dry_run:
-        definition = json.loads(pipeline.definition())
-        print(json.dumps(definition, indent=2)[:4000])
-        print(f"\n[pipeline] {len(definition['Steps'])} étapes : "
-              + ", ".join(s["Name"] for s in definition["Steps"]))
-        return 0
-
-    if not (args.upsert or args.run):
-        print("[pipeline] rien à faire : préciser --upsert, --run ou --status")
-        return 0
-
-    from botocore.exceptions import ClientError
-
-    try:
-        response = pipeline.upsert(
-            role_arn=SETTINGS.role_arn,
-            description="Prevision de la demande J+1..J+28 (LightGBM, gate WAPE).",
-        )
-    except ClientError as exc:
-        code = exc.response["Error"]["Code"]
-        print(f"[pipeline] upsert refusé : {code}")
-        if code in ("AccessDenied", "AccessDeniedException", "UnauthorizedOperation"):
-            print("[pipeline] le compte n'autorise pas sagemaker:CreatePipeline.")
-            print("[pipeline] repli : la partie ML reste couverte par Step Functions")
-            print("           make aws-pipeline-run   (train -> gate -> registry)")
-        return 1
-    print(f"[pipeline] {PIPELINE_NAME} enregistré : {response['PipelineArn']}")
-
-    if not args.run:
-        print("[pipeline] suite : python -m infra.sagemaker.pipeline --run --wait")
-        return 0
-
-    execution = pipeline.start(parameters={"WapeThreshold": args.threshold})
-    arn = execution.arn
-    print(f"[pipeline] exécution {execution.execution_id} démarrée")
-    print(f"[pipeline] console : SageMaker > Pipelines > {PIPELINE_NAME}")
-
-    if not args.wait:
-        return 0
-
-    desc = wait_execution(_sm_client(), arn)
-    statut = desc["PipelineExecutionStatus"]
-    print(f"[pipeline] statut final : {statut}")
-    if statut != "Succeeded":
-        print(f"[pipeline] échec : {desc.get('FailureReason', 'voir la console')}")
-        return 1
-    print(f"[pipeline] artefact modèle : s3://{SETTINGS.bucket}/models/…/model.tar.gz")
-    print(f"[pipeline] version au registre : groupe {MODEL_GROUP}")
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

@@ -1,15 +1,12 @@
-"""Glue : importe un CSV réel de uploads/ vers un historique Parquet.
+"""Glue : CSV réel sous uploads/ vers un historique Parquet isolé.
 
-Le workflow retail-csv-training fournit SOURCE, TARGET, MAPPING et SET.
-LIMIT=0 désactive tout appel Firehose (défaut). Une limite positive conserve
-le mode de replay historique, uniquement si un stream a été déployé séparément.
-Chaque clé (magasin, article, date) doit contenir un total journalier unique.
-Les quantités décimales sont conservées ; les retours négatifs sont refusés.
+Le workflow fournit SOURCE, TARGET, MAPPING et SET. Chaque clé magasin/article/
+date doit contenir un total journalier unique, positif ou nul. Aucun accès au
+streaming : ce script n'utilise ni Kafka ni Firehose.
 """
 
 import sys
 
-import boto3
 from awsglue.context import GlueContext
 from awsglue.utils import getResolvedOptions
 from pyspark.context import SparkContext
@@ -18,7 +15,7 @@ from pyspark.sql import functions as F
 def resolve_args(argv):
     """Résout les paramètres Glue sans dépendre de leur ordre d'injection."""
     names = ["BUCKET", "SOURCE", "JOB_NAME"]
-    for name in ("DATASET", "STREAM", "LIMIT", "MAPPING", "SET", "TARGET"):
+    for name in ("DATASET", "MAPPING", "SET", "TARGET"):
         if any(arg == "--" + name or arg.startswith("--" + name + "=") for arg in argv):
             names.append(name)
     return getResolvedOptions(argv, names)
@@ -29,13 +26,11 @@ bucket = args["BUCKET"]
 source = args["SOURCE"]
 opts = {"--" + key: value for key, value in args.items()}
 dataset = args.get("DATASET", "extrait")
-stream = args.get("STREAM", "retail-sales-direct")
-limit = int(args.get("LIMIT", "0"))
 target = args.get("TARGET", f"s3://{bucket}/raw/historique/{dataset}.parquet")
 if not source.startswith(f"s3://{bucket}/uploads/"):
     raise ValueError("SOURCE doit désigner un CSV sous uploads/ dans le bucket du projet")
-if not target.startswith(f"s3://{bucket}/") or limit < 0:
-    raise ValueError("destination ou limite invalide")
+if not target.startswith(f"s3://{bucket}/"):
+    raise ValueError("destination invalide")
 
 # --- alias de colonnes (mêmes règles que data/load.py) -----------------------
 ALIASES = {
@@ -134,18 +129,3 @@ print(f"[load] normalisé : {n:,} lignes · {df.select('store_id').distinct().co
 # --- 3. écriture Parquet (historique) ---------------------------------------
 df.write.mode("overwrite").option("compression", "snappy").parquet(target)
 print(f"[load] écrit {target}")
-
-# Le backfill historique ne dépend pas de Kafka ou de Firehose.
-if limit > 0:
-    # --- 4. poussée vers Firehose (rôle du pont) --------------------------------
-    firehose = boto3.client("firehose")
-    sample = df.limit(limit).toJSON().collect()
-    sent = 0
-    for i in range(0, len(sample), 500):
-        records = [{"Data": (line + "\n").encode("utf-8")} for line in sample[i : i + 500]]
-        resp = firehose.put_record_batch(DeliveryStreamName=stream, Records=records)
-        if resp.get("FailedPutCount"):
-            raise RuntimeError(f"Firehose a refusé {resp['FailedPutCount']} enregistrements")
-        sent += len(records)
-    print(f"[load] {sent:,} enregistrements poussés vers Firehose {stream}")
-    print("[load] Firehose livre sous ~60 s -> s3://%s/raw/sales/" % bucket)

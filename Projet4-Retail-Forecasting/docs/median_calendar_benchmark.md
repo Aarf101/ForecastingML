@@ -1,5 +1,7 @@
 # LightGBM : erreur absolue et calendrier cible
 
+> Archive de validation historique. Les lanceurs expérimentaux ont été retirés lors du nettoyage ; utiliser le README pour le parcours actuel.
+
 Lors de cette expérience locale, aucun appel AWS ni changement du modèle alors actif v7. L'intégration ultérieure est documentée dans [le parcours de production](median_production.md).
 
 ## Protocole fixé avant l'évaluation

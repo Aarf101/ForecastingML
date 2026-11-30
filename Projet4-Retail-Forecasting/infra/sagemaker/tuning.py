@@ -9,7 +9,7 @@ Comment ça marche :
 * SageMaker lance N Training Jobs, chacun avec un jeu d'hyperparamètres différent
   (stratégie bayésienne : chaque essai tient compte des précédents) ;
 * la métrique d'objectif est lue **dans les journaux CloudWatch** du conteneur,
-  via le regex ``\\[hpo\\] test_wape=([0-9.]+)`` émis par ``train_entry.py`` ;
+  via le regex ``\\[hpo\\] valid_wape=([0-9.]+)`` émis par ``train_entry.py`` ;
 * à la fin, ``BestTrainingJob`` désigne le job gagnant — son artefact
   ``model.tar.gz`` est réutilisable tel quel par le Model Registry.
 
@@ -19,7 +19,7 @@ Usage::
 
     python -m infra.sagemaker.tuning --dry-run        # affiche la requête
     python -m infra.sagemaker.tuning --max-jobs 6 --wait
-    python -m infra.sagemaker.register --job <meilleur job>
+    # Le meilleur essai ne devient pas actif : la promotion passe par le pipeline.
 """
 
 from __future__ import annotations
@@ -68,7 +68,7 @@ SEARCH_SPACE = {
 # Hyperparamètres figés pendant la recherche : un seul horizon pour que chaque
 # essai reste court (~3 min), sinon 4 boosters par job quadruplent la facture.
 STATIC = {
-    "model-profile": "median_calendar_v1",
+    "model-profile": SETTINGS.model_profile,
     "quantiles": "false",
     "horizons": "1",
     "early-stopping-rounds": "40",
@@ -126,7 +126,7 @@ def tuning_request(bucket: str, name: str, code_uri: str, max_jobs: int,
                     "DataSource": {
                         "S3DataSource": {
                             "S3DataType": "S3Prefix",
-                            "S3Uri": f"s3://{bucket}/curated/",
+                            "S3Uri": f"s3://{bucket}/{SETTINGS.curated_prefix}",
                             "S3DataDistributionType": "FullyReplicated",
                         }
                     },

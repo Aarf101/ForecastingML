@@ -109,10 +109,6 @@ def generate(prompt: str, provider: str, *, model=None, base_url=None) -> str:
         return _ollama(prompt, model or SETTINGS.ollama_model, base_url or SETTINGS.ollama_base_url)
     if provider == "sagemaker":
         return _sagemaker(prompt, SETTINGS.llm_endpoint)
-    if provider == "bedrock":
-        raise SystemExit(
-            "Bedrock n'est pas activé dans ce compte (pas de bedrock:* dans les  politiques). Utiliser --provider sagemaker."
-        )
     raise SystemExit(f"provider inconnu : {provider}")
 
 
@@ -248,7 +244,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--base-url", default=SETTINGS.ollama_base_url)
     parser.add_argument("--no-s3", action="store_true")
     parser.add_argument(
-        "--provider", default=SETTINGS.llm_provider, choices=["ollama", "sagemaker", "bedrock"]
+        "--provider", default=SETTINGS.llm_provider, choices=["ollama", "sagemaker"]
     )
     args = parser.parse_args(argv)
 

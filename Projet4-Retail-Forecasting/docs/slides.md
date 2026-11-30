@@ -5,7 +5,7 @@
 > et [le rapport final](rapport_final.md). Les objectifs et états ci-dessous sont historiques.
 
 > Projet 4 · Retail ML Forecasting · MIT 2026
-> Version à présenter : `docs/slides.pptx`. Script parlé : `docs/script.md`.
+> Version à présenter : `docs/slides.pptx`. Script parlé : `docs/soutenance_10min.md`.
 
 ---
 
