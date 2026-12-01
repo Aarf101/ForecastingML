@@ -39,6 +39,7 @@ def test_csv_workflow_imports_isolated_history_without_streaming(mode):
         assert 'daily-delta' in load['Arguments']['--TARGET.$']
         assert etl['--BASE_ACTIVE'] == 'true'
         assert states['PrepareInferenceFeatures']['Next'] == 'BatchInference'
+        assert states['PrepareInferenceFeatures']['ResultPath'] is None
         assert states['BatchInference']['End'] is True
     assert states['ImportCSV']['ResultPath'] is None
 

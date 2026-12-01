@@ -136,6 +136,9 @@ def csv_definition(mode, bundle_uri, bootstrap_uri, streaming_instance=None):
         spec.pop("ContainerArguments")
         spec["ContainerArguments.$"] = (
             "States.Array('inference-features', '--context-key', " + context + ")")
+        # La réponse SageMaker ne doit pas remplacer l'entrée du workflow :
+        # BatchInference conserve notamment request.ai_report.
+        features["ResultPath"] = None
         features["Next"] = "BatchInference"
 
         batch = copy.deepcopy(lifecycle)
