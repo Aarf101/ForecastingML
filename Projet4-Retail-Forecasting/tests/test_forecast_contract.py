@@ -207,7 +207,7 @@ def test_langchain_chain_validates_model_output(monkeypatch):
     monkeypatch.setattr(brief, "generate", lambda *a, **kw: json.dumps({
         "analyse": json.loads(brief.prompt_inputs(frame)["faits_json"]),
         "actions": json.loads(brief.prompt_inputs(frame)["actions_json"])[:2]}))
-    assert "3 unités" in brief.generate_brief(frame, "ollama")
+    assert "3 unités" in brief.generate_summary(frame, "ollama")
     with pytest.raises(ValueError):
         brief.validate_brief(json.dumps({"analyse": ["99999 unités", "a", "b"], "actions": ["a", "b"]}), "3 unités")
 

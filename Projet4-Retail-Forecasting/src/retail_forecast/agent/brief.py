@@ -1,8 +1,8 @@
-"""Rapport hebdomadaire rédigé par un LLM local (Ollama).
+"""Agent de prévision LangChain, SageMaker sur AWS ou Ollama en local.
 
-C'est la boîte « Rapport IA » du diagramme d'inférence, en version gratuite :
-aucun appel à Bedrock, le modèle tourne sur la machine (``qwen2.5:3b``), et le
-prompt ne contient **que des agrégats** — jamais de lignes brutes.
+C'est la boîte « Rapport IA » du diagramme d'inférence : l'agent choisit des
+outils de lecture, observe leurs résultats et propose des recommandations.
+Il utilise l'endpoint SageMaker configuré ou Ollama en développement local.
 
 Sortie : ``reports/weekly_brief.md`` en local et, si ``S3_BUCKET`` est
 configuré, ``s3://bucket/reports/weekly_brief_<date>.md``.
@@ -20,6 +20,7 @@ import io
 import json
 import urllib.request
 from datetime import datetime, timezone
+from functools import lru_cache
 
 import pandas as pd
 
@@ -41,12 +42,19 @@ de qualité, de tendance, de rupture ou de production.
 """
 
 
+def _choices_from_prompt(prompt: str) -> dict[str, list[str]]:
+    """Extrait les listes JSON autorisées présentes dans le gabarit de prompt."""
+    return {
+        line.split(": ", 1)[0]: json.loads(line.split(": ", 1)[1])
+        for line in prompt.splitlines()
+        if line.startswith(("FAITS_VALIDES_JSON: ", "ACTIONS_VALIDES_JSON: "))
+    }
+
+
 def _ollama(prompt: str, model: str, base_url: str, timeout: int = 180) -> str:
     """Appelle l'API /api/generate d'Ollama (pas de SDK : une requête HTTP)."""
-    output_format = "json"
-    choices = {line.split(": ", 1)[0]: json.loads(line.split(": ", 1)[1])
-               for line in prompt.splitlines()
-               if line.startswith(("FAITS_VALIDES_JSON: ", "ACTIONS_VALIDES_JSON: "))}
+    output_format: str | dict = "json"
+    choices = _choices_from_prompt(prompt)
     if choices:
         # Le décodage contraint complète la validation après génération.
         output_format = {"type": "object", "additionalProperties": False,
@@ -55,8 +63,11 @@ def _ollama(prompt: str, model: str, base_url: str, timeout: int = 180) -> str:
                 "actions": {"type": "array", "items": {"type": "string", "enum": choices["ACTIONS_VALIDES_JSON"]},
                             "minItems": 2, "maxItems": 2}},
             "required": ["analyse", "actions"]}
-    payload = json.dumps({"model": model, "prompt": prompt, "stream": False,
-                          "format": output_format, "options": {"temperature": 0, "seed": 42}}).encode()
+    request_payload = {"model": model, "prompt": prompt, "stream": False,
+                       "options": {"temperature": 0, "seed": 42}}
+    if not prompt.startswith(('AGENT_PLAN\n', 'AGENT_REPORT\n')):
+        request_payload['format'] = output_format
+    payload = json.dumps(request_payload).encode()
     request = urllib.request.Request(
         f"{base_url.rstrip('/')}/api/generate",
         data=payload,
@@ -66,33 +77,73 @@ def _ollama(prompt: str, model: str, base_url: str, timeout: int = 180) -> str:
         return json.loads(response.read())["response"].strip()
 
 
+@lru_cache(maxsize=4)
+def _report_digit_tokens(endpoint: str) -> list[int]:
+    """Vérifie le modèle avant d'appliquer les identifiants de son tokenizer."""
+    import boto3
+    client = boto3.client('sagemaker', region_name=SETTINGS.region)
+    detail = client.describe_endpoint(EndpointName=endpoint)
+    config = client.describe_endpoint_config(EndpointConfigName=detail['EndpointConfigName'])
+    for variant in config['ProductionVariants']:
+        model = client.describe_model(ModelName=variant['ModelName'])
+        if model.get('PrimaryContainer', {}).get('Environment', {}).get('HF_MODEL_ID') != 'Qwen/Qwen2.5-0.5B-Instruct':
+            return []
+    # Tokenizer Qwen vérifié, révision eaa56b503cc0a8a4d15de1dd8bd2a7e95a716be2 :
+    # les chiffres ASCII individuels sont les tokens 15 à 24. Le validateur reste actif.
+    return list(range(15, 25))
+
+
 def _sagemaker(prompt: str, endpoint: str) -> str:
     """Appelle l'endpoint Hugging Face sur SageMaker (remplace Bedrock)."""
     import boto3
+    from botocore.config import Config
 
-    kwargs: dict = {"region_name": SETTINGS.region}
+    kwargs: dict = {
+        "region_name": SETTINGS.region,
+        "config": Config(read_timeout=300, retries={"mode": "adaptive", "total_max_attempts": 12}),
+    }
     if SETTINGS.s3_access_key:
         kwargs["aws_access_key_id"] = SETTINGS.s3_access_key
         kwargs["aws_secret_access_key"] = SETTINGS.s3_secret_key
     client = boto3.client("sagemaker-runtime", **kwargs)
-    # Qwen2.5 est un modèle conversationnel : sans template ChatML il répond en
-    # anglais et divague. Le conteneur HF applique le template si on lui donne
-    # les messages, mais on le construit explicitement pour être déterministe.
+    # Qwen2.5-0.5B-Instruct sur le conteneur HF n'a pas le décodage grammatical
+    # d'Ollama : on amorce le préfixe JSON assistant avec les trois faits
+    # imposés et la première action pour que la complétion déterministe
+    # choisisse la seconde action valide et referme l'objet JSON.
+    choices = _choices_from_prompt(prompt)
+    prefix = ""
+    if {"FAITS_VALIDES_JSON", "ACTIONS_VALIDES_JSON"} <= set(choices) and choices["ACTIONS_VALIDES_JSON"]:
+        facts_json = json.dumps(choices["FAITS_VALIDES_JSON"], ensure_ascii=False)
+        first_action = json.dumps(choices["ACTIONS_VALIDES_JSON"][0], ensure_ascii=False)
+        prefix = f'{{"analyse": {facts_json}, "actions": [{first_action}, "'
+    agent_mode = prompt.startswith(('AGENT_PLAN\n', 'AGENT_REPORT\n'))
+    report_prefix = 'Vérifier ' if prompt.startswith('AGENT_REPORT\n') else ''
     chat = (
-        "<|im_start|>system\n"
-        "Tu es un analyste supply chain. Tu réponds uniquement en français, "
-        "en texte suivi, sans titres ni listes.<|im_end|>\n"
+        "<|im_start|>system\n" +
+        ("Tu es un analyste supply chain. Complète uniquement l'objet JSON "
+        "commencé par l'assistant avec exactement une deuxième phrase issue de "
+        "ACTIONS_VALIDES_JSON, puis ferme le tableau et l'objet JSON avec ]}, "
+        "sans Markdown ni texte hors de cet objet." if prefix else
+        "Tu rédiges uniquement en français. Termine une courte recommandation de vérification, sans affirmer de faits nouveaux et sans parler de demande perdue." if report_prefix else
+        "You are a sales analyst. Follow the user's response format exactly. Tool names are English; recommendations are French." if agent_mode else
+        "Tu es un agent analyste supply chain. Respecte le protocole JSON et les outils décrits par l'utilisateur. "
+        "Réponds uniquement avec l'objet JSON de la prochaine action ou de la réponse finale.")
+        + "<|im_end|>\n"
         f"<|im_start|>user\n{prompt}<|im_end|>\n"
-        "<|im_start|>assistant\n"
+        f"<|im_start|>assistant\n{prefix or report_prefix}"
     )
     payload = {
         "inputs": chat,
         "parameters": {
-            "max_new_tokens": 150,
+            "max_new_tokens": (12 if prompt.startswith('AGENT_PLAN\n') else 96) if agent_mode else 64 if prefix else 400,
             "do_sample": False,
             "return_full_text": False,
         },
     }
+    if report_prefix:
+        tokens = _report_digit_tokens(endpoint)
+        if tokens:
+            payload['parameters']['suppress_tokens'] = tokens
     response = client.invoke_endpoint(
         EndpointName=endpoint,
         ContentType="application/json",
@@ -100,7 +151,15 @@ def _sagemaker(prompt: str, endpoint: str) -> str:
     )
     body = json.loads(response["Body"].read())
     text = body[0]["generated_text"] if isinstance(body, list) else str(body)
-    return text.strip()
+    text = text.strip()
+    if report_prefix and not text.lower().startswith('vérifier'):
+        text = report_prefix + text
+    if prefix and not text.startswith(("{", "```")):
+        text = text.lstrip().removeprefix('"')
+        end = text.find('"')
+        if end != -1:
+            text = f'{prefix}{text[:end]}"' + "]}"
+    return text
 
 
 def generate(prompt: str, provider: str, *, model=None, base_url=None) -> str:
@@ -127,6 +186,8 @@ def _load_forecast() -> pd.DataFrame:
             forecast = pd.read_parquet(io.BytesIO(body))
             # Le contexte voyage avec les lignes, même si une publication survient ensuite.
             forecast.attrs["brief_metrics"] = active.get("metrics", {})
+            forecast.attrs["active_manifest"] = active
+            forecast.attrs["active_manifest_etag"] = _etag
             return forecast
         except Exception as exc:
             raise RuntimeError("prévisions actives AWS indisponibles") from exc
@@ -198,7 +259,12 @@ def build_prompt(forecast: pd.DataFrame) -> str:
 def validate_brief(text: str, context: str) -> str:
     """Refuse les sorties mal formées et les chiffres absents du contexte."""
     import re
-    document = json.loads(text)
+    payload = text.strip()
+    # Les modèles instruct entourent parfois un JSON valide de ```json malgré
+    # le contrat. On retire uniquement cette enveloppe, puis on applique les
+    # mêmes contrôles métier stricts au document obtenu.
+    fenced = re.fullmatch(r"```(?:json)?\s*(\{.*\})\s*```", payload, flags=re.DOTALL)
+    document = json.loads(fenced.group(1) if fenced else payload)
     if set(document) != {"analyse", "actions"}:
         raise ValueError("structure du rapport LLM invalide")
     for key, size in [("analyse", 3), ("actions", 2)]:
@@ -223,7 +289,7 @@ def validate_brief(text: str, context: str) -> str:
     return result
 
 
-def generate_brief(forecast: pd.DataFrame, provider: str, *, model=None, base_url=None) -> str:
+def generate_summary(forecast: pd.DataFrame, provider: str, *, model=None, base_url=None) -> str:
     """Chaîne LangChain : agrégation, gabarit de prompt, génération textuelle."""
     from langchain_core.prompts import PromptTemplate
     from langchain_core.runnables import RunnableLambda
@@ -238,17 +304,61 @@ def generate_brief(forecast: pd.DataFrame, provider: str, *, model=None, base_ur
     return chain.invoke(forecast)
 
 
+def generate_brief(forecast: pd.DataFrame, provider: str, *, model=None, base_url=None) -> str:
+    """Exécute l'agent à outils et attache sa trace au même instantané."""
+    from retail_forecast.agent.analyst import AgentRunError, run_agent
+
+    try:
+        result = run_agent(forecast, lambda prompt: generate(
+            prompt, provider, model=model, base_url=base_url))
+    except AgentRunError as exc:
+        forecast.attrs["agent_trace"] = exc.trace
+        raise
+    forecast.attrs["agent_trace"] = result["trace"]
+    return result["text"]
+
+
+def publish_active_report(client, forecast: pd.DataFrame, text: str) -> dict:
+    """Ajoute un rapport au même lot actif par CAS, sans changer ses prévisions."""
+    import uuid
+    from infra.sagemaker.lifecycle import publish
+
+    active = forecast.attrs['active_manifest']
+    etag = forecast.attrs['active_manifest_etag']
+    prefix = f"reports/runs/{active['run_id']}/agent/{uuid.uuid4().hex}"
+    report = {'status': 'GENERATED', 'key': prefix + '/brief.md',
+              'trace_key': prefix + '/agent_trace.json',
+              'documents_key': prefix + '/documents.json', 'endpoint': SETTINGS.llm_endpoint}
+    client.put_object(Bucket=SETTINGS.bucket, Key=report['key'], Body=text.encode('utf-8'),
+                      ContentType='text/markdown; charset=utf-8')
+    for key, value in [(report['trace_key'], forecast.attrs['agent_trace']),
+                       (report['documents_key'], forecast.attrs.get('agent_documents', []))]:
+        client.put_object(Bucket=SETTINGS.bucket, Key=key,
+                          Body=json.dumps(value, ensure_ascii=False).encode(), ContentType='application/json')
+    updated = {**active, 'ai_report': report}
+    publish(client, updated, active.get('previous'), etag)
+    return report
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Brief hebdomadaire (LLM local).")
+    parser = argparse.ArgumentParser(description="Agent analyste des prévisions (SageMaker ou Ollama).")
     parser.add_argument("--model", default=SETTINGS.ollama_model)
     parser.add_argument("--base-url", default=SETTINGS.ollama_base_url)
     parser.add_argument("--no-s3", action="store_true")
+    parser.add_argument('--attach-active', action='store_true',
+                        help='lier le rapport au lot actif sans recalculer de prévisions')
     parser.add_argument(
         "--provider", default=SETTINGS.llm_provider, choices=["ollama", "sagemaker"]
     )
     args = parser.parse_args(argv)
+    if args.attach_active and (args.no_s3 or args.provider != 'sagemaker' or not SETTINGS.bucket or SETTINGS.s3_endpoint_url):
+        parser.error('--attach-active exige SageMaker et S3 AWS, sans --no-s3')
 
     forecast = _load_forecast()
+    if SETTINGS.bucket and not SETTINGS.s3_endpoint_url:
+        from retail_forecast.agent.documents import load_documents
+        from retail_forecast.ingest.storage import s3_client
+        forecast.attrs["agent_documents"] = load_documents(s3_client(), SETTINGS.bucket)
     print(f"[brief] provider {args.provider} · {len(forecast):,} prévisions agrégées")
     text = generate_brief(forecast, args.provider, model=args.model, base_url=args.base_url)
 
@@ -257,8 +367,15 @@ def main(argv: list[str] | None = None) -> int:
     out = ROOT / "reports" / "weekly_brief.md"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(content, encoding="utf-8")
+    trace = json.dumps(forecast.attrs["agent_trace"], ensure_ascii=False, indent=2)
+    out.with_suffix(".trace.json").write_text(trace, encoding="utf-8")
     print(content)
     print(f"[brief] écrit {out.relative_to(ROOT)}")
+
+    if args.attach_active:
+        report = publish_active_report(s3_client(), forecast, text)
+        print(f"[brief] lié au lot actif : s3://{SETTINGS.bucket}/{report['key']}")
+        return 0
 
     if SETTINGS.bucket and not args.no_s3:
         from retail_forecast.ingest.storage import s3_client
@@ -270,6 +387,9 @@ def main(argv: list[str] | None = None) -> int:
             Body=content.encode("utf-8"),
             ContentType="text/markdown",
         )
+        s3_client().put_object(Bucket=SETTINGS.bucket,
+                              Key=key.removesuffix(".md") + ".trace.json",
+                              Body=trace.encode("utf-8"), ContentType="application/json")
         print(f"[brief] écrit s3://{SETTINGS.bucket}/{key}")
     return 0
 

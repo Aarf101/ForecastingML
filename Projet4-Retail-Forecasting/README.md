@@ -278,3 +278,6 @@ Les lanceurs de ces expériences terminées ont été retirés du code de déplo
 La connexion CSV est testée localement. Sa validation dans AWS avec votre fichier
 réel reste à effectuer après l'upload. Le nettoyage du dépôt ne modifie aucune
 ressource AWS déjà déployée ; déployer le nouveau code pour l'appliquer.
+
+Pour analyser les prévisions déjà actives sans relancer le pipeline, voir le
+[guide agent et documents internes](docs/agent_usage.md).
