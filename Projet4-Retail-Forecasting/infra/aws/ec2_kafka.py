@@ -310,7 +310,15 @@ boto3.client("s3", region_name="us-east-1").download_file(
 print("repo telecharge")
 PY
 rm -rf /opt/retail && mkdir -p /opt/retail && tar xzf /tmp/r.tgz -C /opt/retail
-python3.11 -c "import pandas, pyarrow, kafka, boto3, dotenv"
+python3.11 - <<'PY'
+import subprocess, tomllib
+with open('/opt/retail/pyproject.toml', 'rb') as stream:
+    project = tomllib.load(stream)['project']
+    requirements = project['optional-dependencies']['llm'] + [
+        dep for dep in project['dependencies'] if dep.startswith('scikit-learn')]
+subprocess.run(['python3.11', '-m', 'pip', 'install', '-q', *requirements], check=True)
+PY
+python3.11 -c "import pandas, pyarrow, kafka, boto3, dotenv, sklearn"
 echo bootstrap-ok
 """
 
