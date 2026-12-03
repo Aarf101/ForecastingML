@@ -1,0 +1,37 @@
+{
+  "replays": [
+    {
+      "mode": "training",
+      "execution_arn": "arn:aws:states:us-east-1:654654161593:execution:retail-presentation-replay-training:ddc0f910-0a0b-4f6d-94f2-b811d5411a69",
+      "duration_seconds": 0.045,
+      "source_execution": "arn:aws:states:us-east-1:654654161593:execution:retail-csv-training:a00687b9-b9f3-4c5e-8a7d-c72ccff2d89e",
+      "historical_stage_inputs_identical": [
+        "SelectTrainingRoute",
+        "PrepareInput",
+        "ImportCSV",
+        "ChooseIngestion",
+        "KafkaFirehoseDelivery",
+        "GlueETL",
+        "TrainEvaluateAndPublish"
+      ]
+    },
+    {
+      "mode": "inference",
+      "execution_arn": "arn:aws:states:us-east-1:654654161593:execution:retail-presentation-replay-inference:8dfd32b0-1a28-4c7b-9dde-5b6975305617",
+      "duration_seconds": 0.052,
+      "source_execution": "arn:aws:states:us-east-1:654654161593:execution:retail-csv-inference:3710fb89-5b0b-442a-a8cf-8b07c3f00da0",
+      "historical_stage_inputs_identical": [
+        "PrepareInput",
+        "ChooseIngestion",
+        "ImportCSV",
+        "KafkaFirehoseDelivery",
+        "GlueETL",
+        "PrepareInferenceFeatures",
+        "BatchInference",
+        "FinalizeForecast"
+      ]
+    }
+  ],
+  "active_manifest_unchanged": true,
+  "active_manifest_sha256": "28e8b97a77e8e6bf7c8ac367ec8a0243c538d831ae077a0d270527e8815b1362"
+}

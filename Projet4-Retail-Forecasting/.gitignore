@@ -29,3 +29,6 @@ data/benchmark/
 
 # Sondes locales de capacité, distinctes du benchmark publié
 reports/chronos2_pilot*.json
+
+# Captures des exécutions réelles, non versionnées
+output/presentation_replay/

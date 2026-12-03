@@ -37,7 +37,7 @@ for candidate in /home/ec2-user/anaconda3/envs/*/bin/python; do
     fi
 done
 test -n "$PY"
-"$PY" -m pip install -q -e '/home/ec2-user/SageMaker/retail-current[ui]' boto3
+"$PY" -m pip install -q -e '/home/ec2-user/SageMaker/retail-current[ui,llm]' boto3
 cd /home/ec2-user/SageMaker/retail-current
 exec {command}
 SCRIPT
@@ -47,7 +47,7 @@ nohup runuser -l ec2-user -c /home/ec2-user/SageMaker/start-retail.sh > /home/ec
 '''
 
 
-def deploy(notebook, *, create=False):
+def deploy(notebook, *, create=False, start=True):
     """Ajoute un démarrage automatique sans écraser un lifecycle tiers."""
     session = boto3.Session(profile_name=SETTINGS.profile or None, region_name=SETTINGS.region)
     sm = session.client('sagemaker')
@@ -82,6 +82,8 @@ def deploy(notebook, *, create=False):
     else:
         sm.update_notebook_instance_lifecycle_config(NotebookInstanceLifecycleConfigName=name, OnStart=content)
     if detail["NotebookInstanceStatus"] == "Missing":
+        if not start:
+            raise ValueError('le notebook doit exister pour une mise à jour sans démarrage')
         sm.create_notebook_instance(NotebookInstanceName=notebook, InstanceType="ml.t3.medium",
                                    RoleArn=SETTINGS.role_arn, LifecycleConfigName=name)
         print(f"{notebook}: création demandée ; ouvrir Jupyter puis /proxy/8501/ après InService")
@@ -101,7 +103,9 @@ def deploy(notebook, *, create=False):
         for cookie in http.cookies:
             if cookie.name == '_xsrf':
                 http.headers['X-XSRFToken'] = cookie.value
-        for relative in ['dashboards/streamlit/app.py', 'src/retail_forecast/agent/brief.py']:
+        for relative in ['dashboards/streamlit/app.py', 'src/retail_forecast/agent/brief.py',
+                         'src/retail_forecast/agent/analyst.py', 'src/retail_forecast/agent/documents.py',
+                         'src/retail_forecast/agent/conversation.py']:
             result = http.put(base + '/api/contents/retail-current/' + relative,
                 json={'type': 'file', 'format': 'base64',
                       'content': base64.b64encode((ROOT / relative).read_bytes()).decode()}, timeout=30)
@@ -109,6 +113,9 @@ def deploy(notebook, *, create=False):
         print('Dashboard actualisé sur le notebook actif.')
         return
     sm.update_notebook_instance(NotebookInstanceName=notebook, LifecycleConfigName=name)
+    if not start:
+        print(f'{notebook}: code de démarrage actualisé ; notebook laissé arrêté')
+        return
     sm.get_waiter('notebook_instance_stopped').wait(NotebookInstanceName=notebook)
     sm.start_notebook_instance(NotebookInstanceName=notebook)
     print(f'{notebook}: démarrage demandé ; ouvrir /proxy/8501/ dans Jupyter')
@@ -118,8 +125,11 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--notebook', default='retail-forecast-nb')
     parser.add_argument('--create', action='store_true', help='créer le notebook absent avec LabRole')
+    parser.add_argument('--update-only', action='store_true', help='mettre à jour le code sans démarrer un notebook arrêté')
     args = parser.parse_args(argv)
-    deploy(args.notebook, create=args.create)
+    if args.create and args.update_only:
+        parser.error('--create et --update-only sont incompatibles')
+    deploy(args.notebook, create=args.create, start=not args.update_only)
 
 
 if __name__ == '__main__':

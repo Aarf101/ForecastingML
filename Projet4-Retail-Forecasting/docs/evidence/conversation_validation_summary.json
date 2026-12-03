@@ -1,0 +1,31 @@
+{
+  "run_id": "a4306e04a6844342a0719aa88d9491c7",
+  "session_memory_messages": 4,
+  "mode": "LLM tool choice and constrained factual answer selection; no ML jobs started",
+  "turns": [
+    {
+      "question": "Le modèle fait-il mieux que la baseline ? Réponds sans chiffres.",
+      "answer": "La WAPE historique du modèle est 14.59%. Source : quality. La baseline a une WAPE de 14.46%. La WAPE du modèle est supérieure : le modèle fait moins bien sur ce test historique. Cela ne prouve aucune cause ni la précision future.",
+      "seconds": 73.00757377700211,
+      "tools": [
+        "documents",
+        "quality",
+        "summary",
+        "uncertainty",
+        "series"
+      ],
+      "answer_topic": "quality"
+    },
+    {
+      "question": "Et que signifie cela pour son utilisation ?",
+      "answer": "Les métriques évaluent un historique, pas la précision future. Les prévisions portent sur les ventes observées, sans estimation de la demande perdue.",
+      "seconds": 53.426859488001355,
+      "tools": [
+        "documents",
+        "quality",
+        "summary"
+      ],
+      "answer_topic": "limits"
+    }
+  ]
+}

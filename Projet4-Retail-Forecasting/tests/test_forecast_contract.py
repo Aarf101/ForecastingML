@@ -175,6 +175,21 @@ def test_dashboard_reads_glue_partitions(monkeypatch):
     app.run(timeout=15)
     assert not app.exception
     assert app.title[0].value.endswith("J+1")
+    from retail_forecast.agent import conversation, documents
+    monkeypatch.setattr(documents, 'load_documents', lambda *args: [])
+    calls = []
+    def answer(frame, question, messages):
+        calls.append((question, list(messages)))
+        assert frame.attrs['chat_manifest']['forecast_key'] == 'forecast/runs/test/forecast.parquet'
+        return {'answer': 'La qualité est historique.', 'observations': {'quality': {}}}
+    monkeypatch.setattr(conversation, 'answer_question', answer)
+    app.chat_input[0].set_value('Quelle précision ?').run(timeout=15)
+    assert not app.exception and len(app.chat_message) == 2
+    app.chat_input[0].set_value('Et la baseline ?').run(timeout=15)
+    assert not app.exception and len(calls[-1][1]) == 2
+    clear = next(b for b in app.button if b.label == 'Effacer la conversation')
+    clear.click().run(timeout=15)
+    assert not app.chat_message
 
 
 def test_local_mock_mode_reads_local_forecast_without_cloud_manifest(tmp_path, monkeypatch):

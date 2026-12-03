@@ -281,3 +281,6 @@ ressource AWS déjà déployée ; déployer le nouveau code pour l'appliquer.
 
 Pour analyser les prévisions déjà actives sans relancer le pipeline, voir le
 [guide agent et documents internes](docs/agent_usage.md).
+
+Conversation avec le modèle actif et replays de soutenance :
+[guide](docs/conversation_and_replay.md).

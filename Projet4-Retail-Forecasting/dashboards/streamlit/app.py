@@ -31,6 +31,10 @@ def _s3():
 
 st.set_page_config(page_title="Retail ML Forecasting", page_icon="🛒", layout="wide")
 
+if st.button("Actualiser les résultats"):
+    st.cache_data.clear()
+    st.rerun()
+
 
 @st.cache_data(ttl=300, show_spinner=False)
 def load_forecast() -> tuple[pd.DataFrame, str, dict]:
@@ -46,9 +50,14 @@ def load_forecast() -> tuple[pd.DataFrame, str, dict]:
             )["Body"].read()
             frame = pd.read_parquet(io.BytesIO(body))
             frame.attrs["curated_prefix"] = active.get("curated_prefix", "curated/sales/")
+            frame.attrs['chat_manifest'] = {k: active.get(k) for k in
+                ('run_id', 'origin_date', 'model_package_arn', 'forecast_key')}
+            frame.attrs['brief_metrics'] = active.get('metrics', {})
             frame.attrs["run_artifacts"] = {"Contrôles qualité": active.get("quality_key"),
                 "KPI Athena": active.get("kpi_key"),
-                "Rapport IA": active.get("ai_report", {}).get("key")}
+                "Rapport IA": active.get("ai_report", {}).get("key"),
+                "Trace agent LLM": active.get("ai_report", {}).get("trace_key"),
+                "Documents consultables par l’agent": active.get("ai_report", {}).get("documents_key")}
             return frame, f"s3://{BUCKET}", active.get("metrics", {})
         except Exception as exc:
             st.error(f"Prévisions actives AWS indisponibles ({type(exc).__name__}). "
@@ -269,7 +278,48 @@ if forecast.attrs.get("run_artifacts"):
                 continue
             try:
                 data = _s3().get_object(Bucket=BUCKET, Key=key)["Body"].read()
+                if label == "Rapport IA" and key.endswith('.md'):
+                    st.markdown(data.decode('utf-8'))
                 st.download_button(label, data, file_name=key.rsplit("/", 1)[-1],
                                    mime="text/markdown" if key.endswith(".md") else "application/json")
             except Exception as exc:
                 st.warning(f"{label} indisponible ({type(exc).__name__}).")
+
+
+st.subheader('Discuter avec l’agent des prévisions')
+st.caption('Questions et suivis sur les sorties du modèle actif. Aucun entraînement, achat ou changement '
+           'de prévision. La mémoire reste dans cette session et est effacée quand le lot change. '
+           'Le LLM choisit les outils et une réponse factuelle encadrée. '
+           'Un endpoint LLM existant est nécessaire ; chaque question appelle cet endpoint.')
+chat_manifest = forecast.attrs.get('chat_manifest', {})
+chat_run = chat_manifest.get('run_id') or chat_manifest.get('forecast_key') or source
+if 'chat_messages' not in st.session_state or st.session_state.get('chat_run') != chat_run:
+    st.session_state.chat_run = chat_run
+    st.session_state.chat_messages = []
+if st.button('Effacer la conversation'):
+    st.session_state.chat_messages = []
+for message in st.session_state.chat_messages:
+    with st.chat_message(message['role']):
+        st.write(message['content'])
+        if message.get('observations'):
+            with st.expander('Observations et sources consultées'):
+                st.json(message['observations'])
+question = st.chat_input('Exemple : le modèle fait-il mieux que la baseline ?', max_chars=2000,
+                         disabled=not (BUCKET and not SETTINGS.s3_endpoint_url))
+if question:
+    with st.chat_message('user'):
+        st.write(question)
+    try:
+        from retail_forecast.agent.conversation import answer_question
+        from retail_forecast.agent.documents import load_documents
+        with st.spinner('L’agent consulte le modèle actif et les documents…'):
+            chat_frame = forecast.copy()
+            chat_frame.attrs['agent_documents'] = load_documents(_s3(), BUCKET)
+            reply = answer_question(chat_frame, question, st.session_state.chat_messages)
+        st.session_state.chat_messages.extend([
+            {'role': 'user', 'content': question},
+            {'role': 'assistant', 'content': reply['answer'], 'observations': reply['observations']}])
+        st.session_state.chat_messages = st.session_state.chat_messages[-12:]
+        st.rerun()
+    except Exception as exc:
+        st.error(f'Conversation indisponible : {exc}. Les prévisions restent inchangées.')

@@ -116,7 +116,7 @@ def _sagemaker(prompt: str, endpoint: str) -> str:
         facts_json = json.dumps(choices["FAITS_VALIDES_JSON"], ensure_ascii=False)
         first_action = json.dumps(choices["ACTIONS_VALIDES_JSON"][0], ensure_ascii=False)
         prefix = f'{{"analyse": {facts_json}, "actions": [{first_action}, "'
-    agent_mode = prompt.startswith(('AGENT_PLAN\n', 'AGENT_REPORT\n'))
+    agent_mode = prompt.startswith(('AGENT_PLAN\n', 'AGENT_REPORT\n', 'AGENT_CHAT_PLAN\n'))
     report_prefix = 'Vérifier ' if prompt.startswith('AGENT_REPORT\n') else ''
     chat = (
         "<|im_start|>system\n" +
@@ -135,7 +135,7 @@ def _sagemaker(prompt: str, endpoint: str) -> str:
     payload = {
         "inputs": chat,
         "parameters": {
-            "max_new_tokens": (12 if prompt.startswith('AGENT_PLAN\n') else 96) if agent_mode else 64 if prefix else 400,
+            "max_new_tokens": (12 if prompt.startswith(('AGENT_PLAN\n', 'AGENT_CHAT_PLAN\n')) else 96) if agent_mode else 64 if prefix else 400,
             "do_sample": False,
             "return_full_text": False,
         },

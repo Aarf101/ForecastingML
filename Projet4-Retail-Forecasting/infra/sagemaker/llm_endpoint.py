@@ -18,6 +18,8 @@ import argparse
 import json
 import time
 
+from botocore.exceptions import ClientError
+
 from infra.sagemaker.launch import _sm_client
 from retail_forecast.config import SETTINGS
 
@@ -45,35 +47,65 @@ def _runtime():
 
 
 def create(sm, wait: bool) -> None:
-    """Crée Model + EndpointConfig (serverless) + Endpoint."""
-    sm.create_model(
-        ModelName=MODEL_NAME,
-        PrimaryContainer={
-            "Image": IMAGE,
-            "Environment": {
-                "HF_MODEL_ID": MODEL_ID,
-                "HF_TASK": "text-generation",
-                "SM_NUM_GPUS": "0",
+    """Crée les objets absents et réutilise uniquement une configuration identique."""
+    def existing(operation, **kwargs):
+        try:
+            return operation(**kwargs)
+        except ClientError as exc:
+            error = exc.response.get('Error', {})
+            if error.get('Code') == 'ValidationException' and any(
+                    word in error.get('Message', '').lower() for word in ('could not find', 'not found', 'does not exist')):
+                return None
+            raise
+
+    model = existing(sm.describe_model, ModelName=MODEL_NAME)
+    if model:
+        container = model.get('PrimaryContainer', {})
+        if (container.get('Image') != IMAGE or model.get('ExecutionRoleArn') != SETTINGS.role_arn
+                or any(container.get('Environment', {}).get(k) != v for k, v in {
+                    'HF_MODEL_ID': MODEL_ID, 'HF_TASK': 'text-generation', 'SM_NUM_GPUS': '0'}.items())):
+            raise ValueError('modèle LLM existant différent ; aucune modification implicite')
+    else:
+        sm.create_model(
+            ModelName=MODEL_NAME,
+            PrimaryContainer={
+                "Image": IMAGE,
+                "Environment": {
+                    "HF_MODEL_ID": MODEL_ID,
+                    "HF_TASK": "text-generation",
+                    "SM_NUM_GPUS": "0",
+                },
             },
-        },
-        ExecutionRoleArn=SETTINGS.role_arn,
-    )
-    print(f"[llm] model créé : {MODEL_NAME} ({MODEL_ID})")
+            ExecutionRoleArn=SETTINGS.role_arn,
+        )
+    print(f"[llm] modèle prêt : {MODEL_NAME} ({MODEL_ID})")
 
-    sm.create_endpoint_config(
-        EndpointConfigName=CONFIG_NAME,
-        ProductionVariants=[
-            {
-                "VariantName": "AllTraffic",
-                "ModelName": MODEL_NAME,
-                "ServerlessConfig": {"MemorySizeInMB": MEMORY_MB, "MaxConcurrency": 1},
-            }
-        ],
-    )
-    print(f"[llm] config créée : serverless {MEMORY_MB} Mo, concurrence 1")
+    config = existing(sm.describe_endpoint_config, EndpointConfigName=CONFIG_NAME)
+    if config:
+        variants = config.get('ProductionVariants', [])
+        if (len(variants) != 1 or variants[0].get('ModelName') != MODEL_NAME
+                or variants[0].get('ServerlessConfig') != {'MemorySizeInMB': MEMORY_MB, 'MaxConcurrency': 1}):
+            raise ValueError('configuration LLM existante différente ; aucune modification implicite')
+    else:
+        sm.create_endpoint_config(
+            EndpointConfigName=CONFIG_NAME,
+            ProductionVariants=[
+                {
+                    "VariantName": "AllTraffic",
+                    "ModelName": MODEL_NAME,
+                    "ServerlessConfig": {"MemorySizeInMB": MEMORY_MB, "MaxConcurrency": 1},
+                }
+            ],
+        )
+    print(f"[llm] config prête : serverless {MEMORY_MB} Mo, concurrence 1")
 
-    sm.create_endpoint(EndpointName=ENDPOINT_NAME, EndpointConfigName=CONFIG_NAME)
-    print(f"[llm] endpoint {ENDPOINT_NAME} en cours de création (~5-10 min)")
+    endpoint = existing(sm.describe_endpoint, EndpointName=ENDPOINT_NAME)
+    if endpoint:
+        if endpoint.get('EndpointConfigName') != CONFIG_NAME or endpoint.get('EndpointStatus') not in ('Creating', 'InService'):
+            raise ValueError('endpoint LLM incompatible ou indisponible ; vérifier son état')
+    else:
+        sm.create_endpoint(EndpointName=ENDPOINT_NAME, EndpointConfigName=CONFIG_NAME)
+    print(f"[llm] endpoint {ENDPOINT_NAME} présent ou démarrage demandé")
 
     if not wait:
         return
