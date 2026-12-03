@@ -1,5 +1,9 @@
 # Projet 4 — Retail ML Forecasting
 
+**Nouveau compte Learner Lab :** suivre le [guide de départ de zéro](docs/fresh_learner_lab.md).
+Le parcours a été exécuté dans le lab de développement ; une installation complète
+dans un compte vierge reste à valider.
+
 Prévisions de ventes J+1 à J+16 sur AWS Learner Lab. Deux entrées sont conservées :
 **CSV réel → S3 → Glue** et **Kafka sur EC2 → Firehose → S3 → Glue**.
 Le traitement utilise SageMaker Pipelines, une évaluation indépendante, un gate
@@ -80,8 +84,9 @@ gate preserves the previous active result; it does not guarantee a real-data
 model will pass the existing threshold of 0.45.
 
 Training, Glue and the dashboard notebook incur AWS charges. Stop the notebook
-and wait for jobs to finish before ending your lab. Local tests cover this
-connection; **a real CSV AWS run still needs validation after upload**.
+and wait for jobs to finish before ending your lab. Offline tests cover this route,
+and real CSV runs have also succeeded in the development lab. A new account
+and a new dataset still require their own validation.
 
 ## Installation et configuration
 
@@ -165,8 +170,8 @@ Après démonstration :
 
 Arrêter aussi le notebook dashboard et tout endpoint optionnel. `make aws-inventory`
 affiche les ressources SageMaker ; `make kafka-status` affiche l'EC2 et Kafka.
-La connexion ajoutée est couverte hors ligne ; sa validation AWS avec votre CSV
-reste à effectuer.
+Le parcours CSV avec Kafka/Firehose a réussi dans le lab de développement.
+Cela ne valide pas automatiquement un nouveau compte ou un autre CSV.
 
 ## Inférence quotidienne, qualité et rapports
 
@@ -177,9 +182,12 @@ d'entraînement complet est volontairement refusé.
 
 Pour configurer le parcours quotidien Favorita avec Kafka/Firehose :
 
+Le fichier `daily_delta.csv` doit être remplacé avant chaque passage par une seule
+nouvelle journée observée. Une clé fixe ne produit pas de nouvelles ventes.
+
 ```bash
 .venv/bin/python -m infra.aws.workflows up --with-streaming \
-  --daily-source s3://YOUR_BUCKET/uploads/train.csv \
+  --daily-source s3://YOUR_BUCKET/uploads/daily_delta.csv \
   --daily-mapping 'store_nbr=store_id,family=item_id,sales=units' \
   --daily-streaming
 ```
@@ -225,8 +233,8 @@ Les métriques WAPE du rapport sont celles du test historique du modèle,
 Les nouveaux jobs autorisent 3 h d'entraînement, 4 h pour le Pipeline et 5 h pour
 le pilote Lifecycle (configurables dans `.env.example`). Cela corrige le plafond
 explicite d'une heure, sans accélérer le calcul ni garantir son coût final.
-Aucun nouveau run AWS n'a été lancé pour valider ces dernières connexions ;
-les tests hors ligne ne remplacent pas la validation réelle.
+Des exécutions réelles avec streaming et rapport ont réussi dans le lab de
+développement. Les tests hors ligne ne remplacent pas un contrôle dans un nouveau lab.
 
 ## Commandes conservées
 
@@ -275,9 +283,9 @@ Les lanceurs de ces expériences terminées ont été retirés du code de déplo
 - [Migration médiane](docs/median_production.md), [comparaison Chronos](docs/chronos_full_validation.md).
 - `docs/evidence/` et `reports/` : preuves et résultats conservés.
 
-La connexion CSV est testée localement. Sa validation dans AWS avec votre fichier
-réel reste à effectuer après l'upload. Le nettoyage du dépôt ne modifie aucune
-ressource AWS déjà déployée ; déployer le nouveau code pour l'appliquer.
+Le parcours CSV est testé hors ligne et a été exécuté dans le lab de développement.
+Une installation de zéro dans un autre compte n'a pas encore été validée. Le
+nettoyage du dépôt ne modifie pas les ressources déjà déployées.
 
 Pour analyser les prévisions déjà actives sans relancer le pipeline, voir le
 [guide agent et documents internes](docs/agent_usage.md).
