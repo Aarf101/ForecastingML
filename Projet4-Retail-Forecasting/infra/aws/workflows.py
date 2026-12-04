@@ -12,6 +12,13 @@ from retail_forecast.config import ROOT, SETTINGS
 from retail_forecast.ingest.storage import s3_client
 
 
+def _require_bucket():
+    """Refuse de produire des chemins ``s3:///…`` invalides sans bucket."""
+    if not SETTINGS.bucket:
+        raise ValueError("S3_BUCKET manquant : impossible de construire le workflow")
+    return SETTINGS.bucket
+
+
 def bundle():
     """Liste blanche : aucun .env, identifiant AWS ou donnée brute."""
     buffer = io.BytesIO()
@@ -27,6 +34,7 @@ def bundle():
 
 def definition(mode, bundle_uri, bootstrap_uri):
     """Le job Processing attend les jobs imbriqués et échoue avec eux."""
+    _require_bucket()
     processing = {
         'Type': 'Task', 'Resource': 'arn:aws:states:::sagemaker:createProcessingJob.sync',
         'TimeoutSeconds': SETTINGS.lifecycle_max_runtime_seconds + 300,
@@ -86,7 +94,7 @@ def csv_definition(mode, bundle_uri, bootstrap_uri, streaming_instance=None):
     """
     import copy
 
-    bucket = SETTINGS.bucket
+    bucket = _require_bucket()
     prefix = f"real/{mode}/{{}}"
     curated = "States.Format('" + prefix + "/curated/sales/', $$.Execution.Name)"
     raw_kind = "historique" if mode == "training" else "daily-delta"

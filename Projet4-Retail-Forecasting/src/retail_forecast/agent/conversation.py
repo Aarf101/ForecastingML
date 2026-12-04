@@ -42,6 +42,16 @@ def _facts(evidence):
             f"{r['item_id']} : {r['width']:,.2f}" for r in uncertainty.get('widest_mean_intervals', []))
             + '. Elles ne garantissent pas la couverture future. Source : uncertainty.'
             if uncertainty.get('available') else 'Intervalles indisponibles dans le lot consulté. Source : uncertainty.')
+    prediction = evidence.get('forecast', {})
+    if prediction:
+        facts['forecast'] = (
+            f"Prévisions du modèle SageMaker actif pour {prediction['store_id']} / {prediction['item_id']} : "
+            + '; '.join(f"J+{r['horizon']} : {float(r['forecast_units']):,.2f}"
+                        + (f" (P10 {float(r['p10']):,.2f}, P90 {float(r['p90']):,.2f})" if 'p10' in r and 'p90' in r else '')
+                        for r in prediction.get('by_horizon', []))
+            + '. Ventes observées prévues, sans stock ni demande perdue. Source : forecast.'
+            if prediction.get('available') else
+            f"La série {prediction.get('store_id')} / {prediction.get('item_id')} est absente du lot actif. Source : forecast.")
     documents = evidence.get('documents', {}).get('matches', [])
     if documents:
         facts['documents'] = 'Passages documentaires consultés :\n\n' + '\n\n'.join(
@@ -71,7 +81,8 @@ def answer_question(frame, question, messages=(), *, complete=None):
     prompt = ('AGENT_CHAT_PLAN\nChoose the ONE factual answer key most relevant to the user question and conversation. '
               'Reply ONLY with that key, no JSON, prose or explanation. '
               'quality=accuracy and baseline; usage=what to do next; limits=limitations; '
-              'documents=internal documents; uncertainty=intervals; series=top products; volumes=forecast totals. '
+              'documents=internal documents; uncertainty=intervals; series=top products; volumes=forecast totals; '
+              'forecast=prediction for one store and item. '
               '\nExamples: "Le modèle est-il meilleur que la baseline ?" -> quality; '
               '"Comment utiliser ces prévisions ?" -> usage; '
               '"Quelles familles sont les plus incertaines ?" -> uncertainty; '

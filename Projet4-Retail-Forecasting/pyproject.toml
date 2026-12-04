@@ -19,7 +19,7 @@ dependencies = [
 
 [project.optional-dependencies]
 aws = ["boto3>=1.36", "sagemaker>=2.214,<3", "kafka-python>=2.0.2", "requests>=2.31"]
-llm = ["langchain-core>=0.3,<2"]
+llm = ["langchain-core>=0.3,<2", "langgraph>=1.0,<2"]
 ui = ["streamlit>=1.33", "plotly>=5.20"]
 dev = ["pytest>=8.0"]
 docs = ["matplotlib>=3.8", "reportlab>=4.4,<5", "pypdf>=5", "python-pptx>=1.0"]

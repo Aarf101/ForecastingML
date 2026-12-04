@@ -14,6 +14,31 @@ Le lot précédent reste actif si la génération échoue ; une modification con
 est refusée lors de la publication. Consulter ensuite le rapport référencé par
 ai_report dans deployment/active.json.
 
+## Graphe LangGraph
+
+`retail_forecast.agent.analyst` compile un `StateGraph` : le nœud `agent`
+interroge le LLM pour choisir l'outil suivant, `finish` ou la recommandation ;
+le nœud `tools` exécute l'outil validé puis rend la main à `agent`. L'état garde
+les observations (mémoire du run), la trace et le nombre de pas consommés.
+
+Outils, tous en lecture seule sur le lot actif : `summary`, `quality`,
+`uncertainty`, `series[:magasin]`, `documents[:requête]` et
+`forecast:magasin/article`, qui lit les prédictions P10/P50/P90 du modèle
+SageMaker actif pour une série. Afficher le graphe :
+
+```bash
+.venv/bin/python -m retail_forecast.agent.analyst
+```
+
+```mermaid
+graph TD;
+    __start__ --> agent;
+    agent -.->|outil validé| tools;
+    tools --> agent;
+    agent -.->|réponse invalide ou finish| agent;
+    agent -.->|rapport, observations ou budget épuisé| __end__;
+```
+
 ## Documents internes
 
 Déposer les documents UTF-8 .txt, .md, .log ou .json sous agent/documents/ dans

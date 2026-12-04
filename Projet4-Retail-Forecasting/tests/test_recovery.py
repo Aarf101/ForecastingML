@@ -2,6 +2,7 @@
 
 import io
 import json
+from dataclasses import replace
 from unittest.mock import Mock
 
 import pytest
@@ -13,7 +14,7 @@ from retail_forecast.config import SETTINGS
 @pytest.fixture
 def recovery(monkeypatch):
     monkeypatch.setattr("infra.sagemaker.recovery.serving_artifact", lambda s3, uri: uri)
-    account = SETTINGS.role_arn.split(':')[4] if SETTINGS.role_arn else '123'
+    account = '123'
     arn = f'arn:aws:sagemaker:{SETTINGS.region}:{account}:pipeline/retail-forecast-mlops/execution/test'
     sm, s3 = Mock(), Mock()
     sm.create_model_package.return_value = {'ModelPackageArn': 'arn/package'}
@@ -41,9 +42,8 @@ def recovery(monkeypatch):
 
 def test_recovery_registers_exact_evaluated_artifact(recovery, monkeypatch):
     sm, s3, arn, *_ = recovery
-    if not SETTINGS.role_arn:
-        monkeypatch.setattr('infra.sagemaker.recovery.SETTINGS', type('Settings', (), {
-            'role_arn': 'arn:aws:iam::123:role/LabRole', 'region': SETTINGS.region, 'wape_threshold': .45})())
+    monkeypatch.setattr('infra.sagemaker.recovery.SETTINGS', replace(
+        SETTINGS, role_arn='arn:aws:iam::123:role/LabRole', wape_threshold=.45))
     recover_registration(sm, s3, arn)
     request = sm.create_model_package.call_args.kwargs
     assert request['InferenceSpecification']['Containers'][0]['ModelDataUrl'] == 's3://b/model'
@@ -55,9 +55,8 @@ def test_recovery_registers_exact_evaluated_artifact(recovery, monkeypatch):
 @pytest.mark.parametrize('fault', ['false_gate', 'missing_eval', 'foreign_model', 'dependent', 'poor_quality', 'foreign_features'])
 def test_recovery_rejects_invalid_proof(recovery, fault, monkeypatch):
     sm, s3, arn, steps, evaluation, report = recovery
-    if not SETTINGS.role_arn:
-        monkeypatch.setattr('infra.sagemaker.recovery.SETTINGS', type('Settings', (), {
-            'role_arn': 'arn:aws:iam::123:role/LabRole', 'region': SETTINGS.region, 'wape_threshold': .45})())
+    monkeypatch.setattr('infra.sagemaker.recovery.SETTINGS', replace(
+        SETTINGS, role_arn='arn:aws:iam::123:role/LabRole', wape_threshold=.45))
     if fault == 'false_gate': steps[3]['Metadata']['Condition']['Outcome'] = 'False'
     if fault == 'missing_eval': steps[2]['StepStatus'] = 'Failed'
     if fault == 'foreign_model': evaluation['ProcessingInputs'][0]['S3Input']['S3Uri'] = 's3://b/other'
@@ -71,9 +70,8 @@ def test_recovery_rejects_invalid_proof(recovery, fault, monkeypatch):
 @pytest.mark.parametrize('approval', ['Approved', 'Rejected'])
 def test_recovery_reuses_provenance_and_respects_revocation(recovery, monkeypatch, approval):
     sm, s3, arn, steps, *_ = recovery
-    if not SETTINGS.role_arn:
-        monkeypatch.setattr('infra.sagemaker.recovery.SETTINGS', type('Settings', (), {
-            'role_arn': 'arn:aws:iam::123:role/LabRole', 'region': SETTINGS.region, 'wape_threshold': .45})())
+    monkeypatch.setattr('infra.sagemaker.recovery.SETTINGS', replace(
+        SETTINGS, role_arn='arn:aws:iam::123:role/LabRole', wape_threshold=.45))
     sm.get_paginator.side_effect = lambda name: type('Pages', (), {'paginate': lambda self, **kw: (
         [{'PipelineExecutionSteps': steps}] if name == 'list_pipeline_execution_steps' else
         [{'ModelPackageSummaryList': [{'ModelPackageArn': 'arn/existing'}]}])})()

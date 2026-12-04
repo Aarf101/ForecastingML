@@ -38,7 +38,8 @@ embarqué dans les artefacts, pas un doublon de dépendances de développement.
 - `evaluate/metrics.py` : métriques WAPE, RMSLE, biais et quantiles.
 - `ingest/` : producteur, consumer local, pont Kafka/Firehose et stockage.
 - `etl/build_curated.py` : miroir pandas de la déduplication Glue.
-- `agent/brief.py` : rapport structuré optionnel, LangChain Core, Ollama ou SageMaker.
+- `agent/analyst.py` : agent LangGraph (nœuds agent ⇄ tools), outils LangChain en lecture seule.
+- `agent/brief.py`, `agent/conversation.py` : rapport optionnel et chat, Ollama ou SageMaker.
 - `infra/aws/workflows.py` : unique orchestrateur maintenu et archive en liste blanche.
 - `infra/aws/glue_jobs.py`, `infra/glue/` : import CSV et ETL.
 - `infra/aws/ec2_kafka.py`, `firehose_direct.py` : streaming ; bootstrap partagé avec workflows.
@@ -88,8 +89,10 @@ Conserver le précédent si échec ; les sorties sont immuables dans forecast/ru
 
 ## Périmètre et preuves
 
-Kafka open-source remplace MSK refusé ; Streamlit remplace QuickSight. Le rapport
-LLM ne constitue pas un agent autonome. Le PDF autorise Hugging Face/OpenLLM sur
+Kafka open-source remplace MSK refusé ; Streamlit remplace QuickSight. L'agent LLM
+est un graphe LangGraph borné : le LLM choisit les outils (volumes, qualité,
+intervalles, séries, documents, prédictions du modèle SageMaker actif), sans
+action d'écriture ni commande ; budget de pas et trace auditable. Le PDF autorise Hugging Face/OpenLLM sur
 SageMaker si Bedrock est inaccessible ; Ollama est le backend local historique.
 
 Dernière validation AWS historique : v8 médian, WAPE 0,404595, 19 200 sorties,

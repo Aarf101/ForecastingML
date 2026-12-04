@@ -40,3 +40,16 @@ def test_workflow_never_sends_empty_static_glue_values():
             if state.get("Resource", "").endswith("glue:startJobRun.sync"):
                 assert "" not in state["Parameters"]["Arguments"].values()
         assert '"constants": "__NONE__"' in __import__('json').dumps(graph["States"]["Defaults"]["Result"])
+
+
+def test_workflow_refuses_missing_bucket(monkeypatch):
+    """Sans bucket, aucun chemin ``s3:///…`` ne doit être produit."""
+    from dataclasses import replace
+
+    import pytest
+
+    monkeypatch.setattr(workflows, "SETTINGS", replace(workflows.SETTINGS, bucket=""))
+    with pytest.raises(ValueError, match="S3_BUCKET"):
+        workflows.csv_definition("training", "s3://b/code", "s3://b/bootstrap")
+    with pytest.raises(ValueError, match="S3_BUCKET"):
+        workflows.definition("training", "s3://b/code", "s3://b/bootstrap")

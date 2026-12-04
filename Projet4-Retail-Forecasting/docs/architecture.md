@@ -41,9 +41,13 @@ Model Monitor et QuickSight restent des options de la cible, non démontrées.
 6. Le modèle actif désigné par le manifeste est déployé sur un endpoint
    serverless *et* exécuté en Batch Transform quotidien pour produire 16 jours
    de prévisions quantiles dans `S3 forecast/`.
-7. La chaîne **LangChain/Ollama** lit les prévisions actives et leurs métriques,
-   recopie des faits calculés et choisit deux recommandations autorisées.
-   Le texte est validé avant sa sauvegarde dans S3 ; il n'y a pas d'agent autonome.
+7. L'**agent LangGraph** (`agent/analyst.py`) alterne un nœud `agent`, où le
+   LLM SageMaker choisit l'outil suivant, et un nœud `tools` qui exécute des
+   outils LangChain en lecture seule : volumes, métriques, intervalles, séries,
+   documents internes et prédictions P10/P50/P90 du modèle SageMaker actif.
+   L'état du graphe conserve les observations ; un budget de pas borne la boucle.
+   Les chiffres viennent des outils, le texte du LLM est validé avant sa
+   sauvegarde dans S3, et l'agent n'a aucune action d'écriture.
 8. Le **dashboard Streamlit** consulte le manifeste actif et affiche l'historique,
    les prévisions, les quantiles et des filtres. Il ne déclenche pas de réentraînement.
 
