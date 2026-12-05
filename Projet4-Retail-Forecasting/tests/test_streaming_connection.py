@@ -18,14 +18,19 @@ from retail_forecast.ingest import producer
 def test_streaming_graph_waits_for_delivery_before_isolated_glue(mode):
     graph = workflows.csv_definition(mode, "s3://b/code", "s3://b/bootstrap", "i-test")
     states = graph["States"]
-    assert states["ImportCSV"]["Next"] == "CheckStreaming"
-    assert states["CheckStreaming"]["Choices"][0]["Next"] == "ReplayKafka"
-    task = states["ReplayKafka"]
-    assert task["Resource"].endswith("createProcessingJob.sync")
-    assert task["Next"] == "StreamingETL"
-    args = task["Parameters"]["AppSpecification"]["ContainerArguments.$"]
-    assert "i-test" in args and "'streaming'" in args
-    assert f"real/{mode}/" in args and "$$.Execution.Name" in args
+    assert states["CheckStreaming"]["Choices"][0]["Next"] == "ImportCSV"
+    assert states["CheckStreaming"]["Default"] == "ImportAndETL"
+    assert states["ImportCSV"]["Next"] == "ReplayKafka"
+    replay = states["ReplayKafka"]
+    assert replay["Type"] == "Parallel" and replay["Next"] == "StreamingETL"
+    branch = replay["Branches"][0]["States"]
+    command = json.dumps(branch["SendReplay"])
+    assert "i-test" in command and "infra.aws.streaming_replay --worker" in command
+    request = branch["PrepareReplayRequest"]["Parameters"]
+    assert f"real/{mode}/" in request["output.$"] and "$$.Execution.Name" in request["output.$"]
+    assert request["history.$"] == states["ImportCSV"]["Parameters"]["Arguments"]["--TARGET.$"]
+    # Le replay doit réussir (S3 vérifié par le worker) avant toute exécution Glue.
+    assert branch["ReplayStatus"]["Choices"][0]["Next"] == "RestoreInstance"
     etl = states["StreamingETL"]["Parameters"]["Arguments"]
     assert "/raw/sales/" in etl["--SALES_SOURCE.$"]
     lifecycle = states["Lifecycle"] if mode == "training" else states["PrepareInferenceFeatures"]
@@ -33,13 +38,14 @@ def test_streaming_graph_waits_for_delivery_before_isolated_glue(mode):
     if mode == "training":
         assert etl["--HISTORY_SOURCE.$"] == states["ImportCSV"]["Parameters"]["Arguments"]["--TARGET.$"]
         assert states["StreamingETL"]["Next"] == "Lifecycle"
+        assert "--single-day" not in command
     else:
         assert etl["--BASE_ACTIVE"] == "true"
         assert "--HISTORY_SOURCE.$" not in etl
         assert states["StreamingETL"]["Next"] == "PrepareInferenceFeatures"
         assert states["PrepareInferenceFeatures"]["Next"] == "BatchInference"
-        assert "'--single-day'" in args
-    assert states["CheckStreaming"]["Default"] == "RunETL"
+        assert states["BatchInference"]["Next"] == "FinalizeForecast"
+        assert "--single-day" in command
     # Tous les états doivent être atteignables : validation statique ASL.
     pending, reached = [graph["StartAt"]], set()
     while pending:

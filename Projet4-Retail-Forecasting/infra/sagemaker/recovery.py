@@ -8,6 +8,63 @@ from retail_forecast.config import SETTINGS
 from infra.sagemaker.serving import serving_artifact
 
 
+def completed_training(sm, s3, execution_arn):
+    """Retrouve uniquement la version et le snapshot d'une exécution réussie."""
+    account = SETTINGS.role_arn.split(':')[4]
+    base = f'arn:aws:sagemaker:{SETTINGS.region}:{account}:pipeline/retail-forecast-mlops/execution/'
+    if not execution_arn.startswith(base):
+        raise ValueError('exécution étrangère au projet')
+    if sm.describe_pipeline_execution(PipelineExecutionArn=execution_arn)['PipelineExecutionStatus'] != 'Succeeded':
+        raise ValueError('pipeline terminé avec succès requis')
+    steps = {}
+    for page in sm.get_paginator('list_pipeline_execution_steps').paginate(PipelineExecutionArn=execution_arn):
+        for step in page['PipelineExecutionSteps']:
+            if step['StepName'] in steps:
+                raise ValueError('étape ambiguë')
+            steps[step['StepName']] = step
+    required = ['PreprocessFeatures', 'TrainLightGBM', 'EvaluateModel', 'GateWAPE', 'RegisterApproved-RegisterModel']
+    if any(steps.get(name, {}).get('StepStatus') != 'Succeeded' for name in required):
+        raise ValueError('entraînement ou évaluation incomplets')
+    if steps['GateWAPE'].get('Metadata', {}).get('Condition', {}).get('Outcome') != 'True':
+        raise ValueError('gate indépendant refusé')
+    package_arn = steps['RegisterApproved-RegisterModel']['Metadata']['RegisterModel']['Arn']
+    package = sm.describe_model_package(ModelPackageName=package_arn)
+    train = sm.describe_training_job(TrainingJobName=steps['TrainLightGBM']['Metadata']['TrainingJob']['Arn'].rsplit('/', 1)[1])
+    evaluation = sm.describe_processing_job(ProcessingJobName=steps['EvaluateModel']['Metadata']['ProcessingJob']['Arn'].rsplit('/', 1)[1])
+    preprocess = sm.describe_processing_job(ProcessingJobName=steps['PreprocessFeatures']['Metadata']['ProcessingJob']['Arn'].rsplit('/', 1)[1])
+    if (package['ModelApprovalStatus'] != 'Approved' or package['ModelPackageStatus'] != 'Completed'
+            or train['TrainingJobStatus'] != 'Completed' or evaluation['ProcessingJobStatus'] != 'Completed'
+            or preprocess['ProcessingJobStatus'] != 'Completed'):
+        raise ValueError('candidat révoqué ou jobs incomplets')
+    model_uri = train['ModelArtifacts']['S3ModelArtifacts']
+    if package['InferenceSpecification']['Containers'][0]['ModelDataUrl'] != model_uri:
+        raise ValueError('artefact du registre différent du modèle entraîné')
+    inputs = {item['S3Input']['LocalPath'].rsplit('/', 1)[1]: item['S3Input']['S3Uri'] for item in evaluation['ProcessingInputs']}
+    outputs = [item['S3Output']['S3Uri'] for item in preprocess['ProcessingOutputConfig']['Outputs'] if item['OutputName'] == 'features']
+    if inputs.get('model') != model_uri or outputs != [inputs.get('curated')]:
+        raise ValueError('provenance des données évaluées incohérente')
+    reports = [item['S3Output']['S3Uri'].rstrip('/') + '/evaluation.json'
+               for item in evaluation['ProcessingOutputConfig']['Outputs'] if item['OutputName'] == 'evaluation']
+    if len(reports) != 1 or package.get('CustomerMetadataProperties', {}).get('evaluation_uri') != reports[0]:
+        raise ValueError('rapport du registre étranger à cette exécution')
+    bucket, key = reports[0].removeprefix('s3://').split('/', 1)
+    report = json.loads(s3.get_object(Bucket=bucket, Key=key)['Body'].read())
+    values = report.get('by_horizon', {})
+    if (report.get('independent') is not True or report.get('source') != 'recompute'
+            or set(values) != set(map(str, range(1, 17)))):
+        raise ValueError('évaluation indépendante incomplète')
+    scores = [float(row['wape']) for row in values.values()]
+    mean = float(report['regression_metrics']['test_wape']['value'])
+    if (any(not math.isfinite(v) or v < 0 for v in [*scores, mean])
+            or abs(sum(scores) / 16 - mean) > .000002 or mean > SETTINGS.wape_threshold):
+        raise ValueError('qualité indépendante insuffisante')
+    sources = [item['S3Input']['S3Uri'] for item in preprocess['ProcessingInputs']
+               if item['S3Input']['LocalPath'].rstrip('/').endswith('/curated')]
+    if len(sources) != 1 or not sources[0].startswith(f's3://{SETTINGS.bucket}/'):
+        raise ValueError('snapshot curated étranger au projet')
+    return package_arn, sources[0].split('/', 3)[3]
+
+
 def recover_registration(sm, s3, execution_arn):
     """Vérifie la provenance réelle avant de réutiliser un artefact évalué."""
     from infra.sagemaker.register import GROUP

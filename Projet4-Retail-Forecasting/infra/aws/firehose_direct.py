@@ -91,7 +91,8 @@ def ensure(client=None, name: str = STREAM, prefix: str = PREFIX) -> str:
             "RoleARN": _role(),
             "Prefix": prefix,
             "ErrorOutputPrefix": "raw/_errors/!{firehose:error-output-type}/",
-            "BufferingHints": {"SizeInMBs": 5, "IntervalInSeconds": 60},
+            # Livraison faible latence ; le replay vérifie toujours les événements en S3.
+            "BufferingHints": {"SizeInMBs": 5, "IntervalInSeconds": 0},
             "CompressionFormat": "GZIP",
         },
     )

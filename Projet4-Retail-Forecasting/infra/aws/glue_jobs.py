@@ -86,6 +86,7 @@ def deploy_loader_job(c: dict, role: str) -> None:
         "DefaultArguments": {
             "--BUCKET": SETTINGS.bucket,
             "--DATASET": "extrait",
+            "--extra-py-files": f"s3://{SETTINGS.bucket}/code/glue/etl_spark.py",
             "--job-language": "python",
             "--enable-metrics": "true",
             "--enable-continuous-cloudwatch-log": "true",

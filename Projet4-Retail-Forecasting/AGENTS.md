@@ -41,6 +41,12 @@ embarqué dans les artefacts, pas un doublon de dépendances de développement.
 - `agent/analyst.py` : agent LangGraph (nœuds agent ⇄ tools), outils LangChain en lecture seule.
 - `agent/brief.py`, `agent/conversation.py` : rapport optionnel et chat, Ollama ou SageMaker.
 - `infra/aws/workflows.py` : unique orchestrateur maintenu et archive en liste blanche.
+- `infra/aws/workflow_layout.py` : découpe chaque parcours CSV en parent + enfants
+  (`-input`, `-kafka-firehose`, `-training-publication`, `-finalization`) et ajoute
+  les Retry bornés aux erreurs API passagères ; `replay_states.py` : états SSM
+  du replay Kafka et de la finalisation exécutée sur l'hôte EC2.
+- `infra/sagemaker/prepared_images.py`, `Dockerfile.{processing,serving}` : images
+  préparées optionnelles (PROCESSING_IMAGE_URI / SERVING_IMAGE_URI).
 - `infra/aws/glue_jobs.py`, `infra/glue/` : import CSV et ETL.
 - `infra/aws/ec2_kafka.py`, `firehose_direct.py` : streaming ; bootstrap partagé avec workflows.
 - `infra/aws/streaming_replay.py` : replay du dernier jour réel, preuve Firehose S3 avant Glue.
@@ -119,7 +125,11 @@ Inférence complète : finalisation avant CAS du manifeste, qualité JSON sous
 quality/runs/, Athena et rapport facultatif sous reports/runs/. Le rapport exige
 ai_report=true et un endpoint LLM SageMaker existant ; jamais créé implicitement.
 EventBridge quotidien configurable sur retail-csv-inference (--daily-source,
---daily-mapping, --daily-streaming), toujours désactivé au déploiement. Les anciens
+--daily-mapping, --daily-streaming) et mensuel sur retail-csv-training
+(--monthly-source, --monthly-mapping, --monthly-streaming), toujours désactivés
+au déploiement ; sans source, la règle mensuelle n'a plus de cible. Les parents
+CSV journalisent leurs erreurs dans /aws/vendedlogs/states/retail-csv-workflows
+(ignoré si LabRole refuse) et ont une alarme CloudWatch `<parcours>-failed`. Les anciens
 inputs synthétiques ne restent pas sur cette règle. EC2 redémarrée par le replay
 uniquement si arrêtée, puis arrêtée si ce replay l'avait démarrée.
 Limites configurables TRAINING_MAX_RUNTIME_SECONDS=10800,

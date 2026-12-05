@@ -1,0 +1,10 @@
+**
+!pyproject.toml
+!README.md
+!src/
+!src/**
+!infra/
+!infra/sagemaker/
+!infra/sagemaker/Dockerfile.processing
+**/__pycache__/**
+**/*.pyc

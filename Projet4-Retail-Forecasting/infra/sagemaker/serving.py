@@ -4,8 +4,28 @@ import gzip
 import hashlib
 import io
 import tarfile
+from pathlib import Path
 
 from retail_forecast.config import SETTINGS
+
+
+def select_image(s3, original_image, model_uri):
+    """Autorise une image préparée immuable sans changer le contrat de l'artefact."""
+    if not SETTINGS.serving_image_uri:
+        return original_image
+    from infra.sagemaker.launch import IMAGE, immutable_image
+    if original_image != IMAGE:
+        raise ValueError('image source inconnue : conserver le serving enregistré')
+    immutable_image(SETTINGS.serving_image_uri)
+    bucket, key = model_uri.removeprefix('s3://').split('/', 1)
+    expected = Path(__file__).with_name('requirements.txt').read_bytes()
+    body = s3.get_object(Bucket=bucket, Key=key)['Body'].read()
+    with tarfile.open(fileobj=io.BytesIO(body), mode='r:gz') as archive:
+        members = {m.name.removeprefix('./'): m for m in archive if m.isfile()}
+        for name in ('requirements.txt', 'code/requirements.txt'):
+            if name not in members or archive.extractfile(members[name]).read() != expected:
+                raise ValueError('contrat serving différent : image préparée refusée')
+    return SETTINGS.serving_image_uri
 
 
 def serving_artifact(s3, model_uri):

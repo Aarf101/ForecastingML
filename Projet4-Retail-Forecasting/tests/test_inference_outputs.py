@@ -54,6 +54,8 @@ def test_finalization_binds_all_artifacts_to_candidate(sample, monkeypatch, ai_r
     buffer = io.BytesIO(); frame.to_parquet(buffer)
     s3 = Mock()
     s3.get_object.return_value = {"Body": io.BytesIO(buffer.getvalue())}
+    # Corpus documentaire vide : le rapport s'appuie alors sur les seuls outils.
+    s3.get_paginator.return_value.paginate.return_value = [{}]
     monkeypatch.setattr(outputs, "SETTINGS", replace(SETTINGS, generate_ai_report=ai_report))
     monkeypatch.setattr(athena, "_athena", Mock())
     refresh = Mock(return_value={"query_ids": ["own-query"], "results": {}})
@@ -97,9 +99,9 @@ def test_athena_queries_use_candidate_not_active_manifest(sample, monkeypatch):
     monkeypatch.setattr(athena, "run_query", query)
     result = athena.refresh_snapshot(Mock(), candidate)
     assert len(queries) == 5
-    assert candidate["curated_prefix"] in queries[1]
-    assert "units FLOAT" in queries[1]
-    assert "/forecast/runs/" + candidate["run_id"] + "/" in queries[2]
+    # Les deux branches KPI s'exécutent en parallèle : l'ordre n'est pas garanti.
+    assert any(candidate["curated_prefix"] in sql and "units FLOAT" in sql for sql in queries)
+    assert any("/forecast/runs/" + candidate["run_id"] + "/" in sql for sql in queries)
     assert all("forecast_active" not in sql and "active_manifest" not in sql for sql in queries)
     assert len(result["query_ids"]) == 5
 
