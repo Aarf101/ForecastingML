@@ -86,6 +86,8 @@ def test_training_artifact_independent_evaluation_and_serving(tmp_path, monkeypa
         legacy_metadata = {k: v for k, v in metadata.items() if k not in ("feature_profile", "point_statistic")}
         (model_dir / "metadata.json").write_text(json.dumps(legacy_metadata))
     assert metadata["split"] == {"valid_days": 35, "test_days": 14}
+    assert metadata["interval_method"] == "lightgbm_quantile_cqr_v1"
+    assert set(metadata["interval_margins"]) == set(map(str, range(1, 17)))
     rows = batch.build_inference_rows(
         sales, metadata["features"], list(range(1, 17)), levels=metadata["categorical_levels"]
     )

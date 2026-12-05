@@ -36,7 +36,9 @@ sys.path.insert(0, str(CODE_DIR))
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from retail_forecast.evaluate.metrics import bias, rmse, rmsle, pinball_loss, wape  # noqa: E402
+from retail_forecast.evaluate.metrics import (  # noqa: E402
+    bias, conformal_margin, pinball_loss, rmse, rmsle, wape, widen_interval,
+)
 from retail_forecast.features.build import (  # noqa: E402
     TARGET,
     add_target,
@@ -134,6 +136,7 @@ def main() -> int:
     model_dir = BASE / "model"
     model_dir.mkdir(parents=True, exist_ok=True)
     by_horizon: dict[str, dict] = {}
+    margins: dict[str, float] = {}
     features: list[str] = []
 
     for horizon in horizons:
@@ -172,15 +175,21 @@ def main() -> int:
         }
         if args.quantiles == "true":
             # Les quantiles sont ajustés sur train et arrêtés sur validation uniquement.
-            bounds = []
+            bounds, valid_bounds = [], []
             for quantile in (0.1, 0.9):
                 quantile_params = {**params, "objective": "quantile", "metric": "quantile", "alpha": quantile}
                 quantile_model = _fit(lgb.LGBMRegressor(**quantile_params), X_tr, y_tr,
                                       X_va, y_va, args.early_stopping_rounds)
                 quantile_model.booster_.save_model(str(model_dir / f"quantile_{horizon}_{int(quantile * 100)}.txt"))
                 bounds.append(np.clip(quantile_model.predict(X_te), 0, None))
-            lower, upper = np.minimum(*bounds), np.maximum(*bounds)
-            metrics.update({"test_pinball_p10": pinball_loss(y_te, lower, .1),
+                valid_bounds.append(np.clip(quantile_model.predict(X_va), 0, None))
+            # Calibration conforme (CQR) sur la validation seulement : la marge
+            # ramène la couverture visée à 80 % sans toucher au test.
+            margin = conformal_margin(y_va.to_numpy(dtype=float), *valid_bounds)
+            margins[str(horizon)] = margin
+            lower, upper = widen_interval(*bounds, margin)
+            metrics.update({"interval_margin": margin,
+                            "test_pinball_p10": pinball_loss(y_te, lower, .1),
                             "test_pinball_p90": pinball_loss(y_te, upper, .9),
                             "test_coverage_80": float(np.mean((y_te >= lower) & (y_te <= upper))),
                             "test_interval_width": float(np.mean(upper - lower))})
@@ -213,7 +222,9 @@ def main() -> int:
                 "feature_profile": args.model_profile,
                 "point_statistic": "median" if args.model_profile != "legacy_l2" else "mean",
                 "quantiles": [0.1, 0.9] if args.quantiles == "true" else [],
-                "interval_method": "lightgbm_quantile_regression_sorted",
+                "interval_method": ("lightgbm_quantile_cqr_v1" if margins
+                                    else "lightgbm_quantile_regression_sorted"),
+                "interval_margins": margins,
                 "horizons": horizons,
                 "features": features,
                 "categorical_levels": categorical_levels(base),

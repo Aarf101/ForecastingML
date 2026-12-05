@@ -116,7 +116,7 @@ def _recompute(archive: Path) -> dict | None:
         import pandas as pd
         import lightgbm as lgb
 
-        from retail_forecast.evaluate.metrics import wape, rmsle, pinball_loss
+        from retail_forecast.evaluate.metrics import wape, rmsle, pinball_loss, widen_interval
         from retail_forecast.features.build import (
             TARGET,
             add_target,
@@ -163,7 +163,8 @@ def _recompute(archive: Path) -> dict | None:
             details = {"rmsle": rmsle(y, pred)}
             if metadata.get("quantiles"):
                 bounds = [np.clip(lgb.Booster(model_file=str(model_dir / f"quantile_{horizon}_{q}.txt")).predict(test[features]), 0, None) for q in (10, 90)]
-                lower, upper = np.minimum(*bounds), np.maximum(*bounds)
+                margin = float(metadata.get("interval_margins", {}).get(str(horizon), 0.0))
+                lower, upper = widen_interval(*bounds, margin)
                 if not np.isfinite(lower).all() or not np.isfinite(upper).all():
                     raise ValueError("quantiles indépendants non finis")
                 details.update({"pinball_p10": pinball_loss(y, lower, .1),
