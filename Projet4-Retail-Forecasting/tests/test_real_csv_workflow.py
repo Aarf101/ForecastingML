@@ -296,3 +296,16 @@ def test_dashboard_never_substitutes_local_history_for_failed_real_snapshot():
         namespace['load_history']('real/training/one/curated/sales/')
     ui.warning.assert_not_called()
     ui.error.assert_called_once()
+
+
+def test_failure_alarms_notify_alert_email_through_sns(monkeypatch):
+    clients, *_ = _deploy_mocks(monkeypatch)
+    monkeypatch.setattr(workflows, 'SETTINGS', replace(workflows.SETTINGS, alert_email='ops@example.com'))
+    sns = clients['sns'] = Mock()
+    sns.create_topic.return_value = {'TopicArn': 'arn:aws:sns:us-east-1:123456789012:retail-workflow-alerts'}
+    sns.list_subscriptions_by_topic.return_value = {'Subscriptions': []}
+    workflows.deploy()
+    sns.subscribe.assert_called_once_with(TopicArn=sns.create_topic.return_value['TopicArn'],
+                                          Protocol='email', Endpoint='ops@example.com')
+    actions = [call.kwargs['AlarmActions'] for call in clients['cloudwatch'].put_metric_alarm.call_args_list]
+    assert actions == [[sns.create_topic.return_value['TopicArn']]] * 2

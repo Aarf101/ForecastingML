@@ -213,3 +213,16 @@ def test_digit_suppression_requires_verified_model_identity(monkeypatch,model_id
         assert bool(tokens)==expected
     finally:
         brief._report_digit_tokens.cache_clear()
+
+
+def test_plan_prompt_lists_only_allowed_tools_and_maps_echoed_description(forecast):
+    # Réponse observée avec Qwen2.5-0.5B : la description recopiée au lieu du nom.
+    replies = iter(['Forecast volumes.', 'historical model evaluation', 'Vérifier les stocks.'])
+    prompts = []
+    def model(prompt):
+        prompts.append(prompt)
+        return next(replies)
+    result = run_agent(forecast, model, max_steps=3)
+    assert 'SageMaker model predictions' not in prompts[0]
+    assert [s['tool'] for s in result['trace'] if 'tool' in s] == ['summary', 'quality']
+    assert result['status'] == 'COMPLETED'

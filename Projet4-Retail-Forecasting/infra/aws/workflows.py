@@ -332,12 +332,35 @@ def _put_machine(sfn, name, arn, body, logging):
     return False
 
 
-def _failure_alarm(name, arn):
-    """Alarme CloudWatch dès qu'une exécution échoue ; sans action de notification."""
+ALERT_TOPIC = "retail-workflow-alerts"
+
+
+def _alert_topic():
+    """Topic SNS des échecs si ALERT_EMAIL est défini ; abonnement à confirmer par e-mail."""
+    if not SETTINGS.alert_email:
+        return None
+    import boto3
+    from botocore.exceptions import ClientError
+    sns = boto3.client("sns", region_name=SETTINGS.region)
+    try:
+        topic = sns.create_topic(Name=ALERT_TOPIC)["TopicArn"]  # idempotent
+        subscribed = {s.get("Endpoint") for s in sns.list_subscriptions_by_topic(TopicArn=topic).get("Subscriptions", [])}
+        if SETTINGS.alert_email not in subscribed:
+            sns.subscribe(TopicArn=topic, Protocol="email", Endpoint=SETTINGS.alert_email)
+            print("[alarm] abonnement e-mail créé : confirmer le lien reçu")
+        return topic
+    except ClientError as error:
+        print(f"[alarm] SNS ignoré : {error.response['Error']['Code']}")
+        return None
+
+
+def _failure_alarm(name, arn, topic=None):
+    """Alarme CloudWatch dès qu'une exécution échoue ; e-mail via SNS si un topic est fourni."""
     import boto3
     from botocore.exceptions import ClientError
     try:
         boto3.client("cloudwatch", region_name=SETTINGS.region).put_metric_alarm(
+            AlarmActions=[topic] if topic else [],
             AlarmName=f"{name}-failed", AlarmDescription=f"Exécution {name} en échec",
             Namespace="AWS/States", MetricName="ExecutionsFailed",
             Dimensions=[{"Name": "StateMachineArn", "Value": arn}], Statistic="Sum",
@@ -423,6 +446,7 @@ def deploy(with_streaming=False, daily_source=None, daily_mapping="", daily_cons
 
     # Les parcours CSV réels se lancent manuellement ou par les horaires désactivés.
     logging = _workflow_logging(account)
+    alert_topic = _alert_topic()
     for mode in ("training", "inference"):
         name = f"retail-csv-{mode}"
         arn = f"arn:aws:states:{SETTINGS.region}:{account}:stateMachine:{name}"
@@ -431,7 +455,7 @@ def deploy(with_streaming=False, daily_source=None, daily_mapping="", daily_cons
                                          f's3://{SETTINGS.bucket}/{prefix}/bootstrap.py', streaming_instance), arn)
         install_children(sfn, children, SETTINGS.role_arn)
         logged = _put_machine(sfn, name, arn, json.dumps(graph), logging)
-        _failure_alarm(name, arn)
+        _failure_alarm(name, arn, alert_topic)
         print(f"{name}: {arn} ; exécution manuelle avec source S3"
               + (f" ; erreurs → {LOG_GROUP}" if logged else ""))
 

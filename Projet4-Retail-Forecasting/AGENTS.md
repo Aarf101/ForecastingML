@@ -129,7 +129,8 @@ EventBridge quotidien configurable sur retail-csv-inference (--daily-source,
 (--monthly-source, --monthly-mapping, --monthly-streaming), toujours désactivés
 au déploiement ; sans source, la règle mensuelle n'a plus de cible. Les parents
 CSV journalisent leurs erreurs dans /aws/vendedlogs/states/retail-csv-workflows
-(ignoré si LabRole refuse) et ont une alarme CloudWatch `<parcours>-failed`. Les anciens
+(ignoré si LabRole refuse) et ont une alarme CloudWatch `<parcours>-failed` ;
+ALERT_EMAIL (optionnel) l'abonne par e-mail au topic SNS `retail-workflow-alerts`. Les anciens
 inputs synthétiques ne restent pas sur cette règle. EC2 redémarrée par le replay
 uniquement si arrêtée, puis arrêtée si ce replay l'avait démarrée.
 Limites configurables TRAINING_MAX_RUNTIME_SECONDS=10800,

@@ -193,7 +193,7 @@ if len(series):
             fig.add_scatter(x=fut["target_date"], y=fut["p90"], mode="lines", fill="tonexty",
                             fillcolor="rgba(247,168,91,0.20)", line=dict(width=0),
                             name="P10–P90 (80 % nominal)")
-            st.caption("Intervalle issu de régressions quantiles ; couverture nominale de 80 %, sans garantie individuelle.")
+            st.caption("Intervalle P10/P90 : régressions quantiles calibrées (conformal) sur la validation ; 80 % visé en moyenne, sans garantie par série.")
         fig.update_layout(height=380, margin=dict(l=10, r=10, t=30, b=10),
                           legend=dict(orientation="h", y=1.1))
         st.plotly_chart(fig, use_container_width=True)
