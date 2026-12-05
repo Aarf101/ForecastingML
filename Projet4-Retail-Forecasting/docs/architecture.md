@@ -39,7 +39,8 @@ Model Monitor et QuickSight restent des options de la cible, non démontrées.
    hyperparamètres ; l'étape d'évaluation bloque le pipeline si le WAPE dépasse
    le seuil (`WAPE_THRESHOLD=0.45`). Le HPO exploratoire sur J+1 optimise valid_wape et ne remplace pas automatiquement la référence.
 6. Le modèle actif désigné par le manifeste est déployé sur un endpoint
-   serverless *et* exécuté en Batch Transform quotidien pour produire 16 jours
+   serverless (`make sagemaker-deploy`, interrogé par l'outil `forecast` de
+   l'agent avec `--live-endpoint`) *et* exécuté en Batch Transform quotidien pour produire 16 jours
    de prévisions quantiles dans `S3 forecast/`.
 7. L'**agent LangGraph** (`agent/analyst.py`) alterne un nœud `agent`, où le
    LLM SageMaker choisit l'outil suivant, et un nœud `tools` qui exécute des

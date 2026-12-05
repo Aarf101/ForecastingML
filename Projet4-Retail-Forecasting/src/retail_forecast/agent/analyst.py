@@ -71,13 +71,25 @@ def _tools(frame: pd.DataFrame):
     @tool
     def forecast(store_id: str, item_id: str) -> dict:
         """Lit les prévisions P10/P50/P90 du modèle SageMaker actif pour une série magasin/article."""
+        live = frame.attrs.get("live_forecast")
+        if callable(live):
+            try:
+                predictions = live(store_id, item_id)
+            except Exception as exc:  # repli sur le lot publié, erreur tracée
+                frame.attrs["live_forecast_error"] = str(exc)[:200]
+            else:
+                if predictions:
+                    return {"store_id": store_id, "item_id": item_id, "available": True,
+                            "source": "endpoint", "by_horizon": predictions,
+                            "meaning": "Prédictions en temps réel de l'endpoint SageMaker du modèle actif ; "
+                                       "ventes observées, pas demande perdue."}
         rows = frame[(frame.store_id.astype(str) == store_id) & (frame.item_id.astype(str) == item_id)]
         if rows.empty:
             return {"store_id": store_id, "item_id": item_id, "available": False,
                     "meaning": "Série absente du lot de prévisions actif."}
         columns = [c for c in ("horizon", "target_date", "forecast_units", "p10", "p90") if c in rows]
         ordered = rows[columns].sort_values("horizon")
-        return {"store_id": store_id, "item_id": item_id, "available": True,
+        return {"store_id": store_id, "item_id": item_id, "available": True, "source": "batch_transform",
                 "by_horizon": json.loads(ordered.to_json(orient="records", date_format="iso")),
                 "meaning": "Prédictions du modèle SageMaker actif (Batch Transform) ; "
                            "ventes observées, pas demande perdue."}

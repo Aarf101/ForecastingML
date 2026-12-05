@@ -16,7 +16,7 @@ Le parcours quotidien (retail-csv-inference) reçoit le CSV du nouveau jour, le 
 
 S3 est le lac unique : uploads/, raw/ (JSON.gz Firehose), curated/ (Parquet dédupliqué), modèles, prévisions immuables sous forecast/runs/, qualité, KPI et rapports. Glue (PySpark) assure l'import CSV et l'ETL ; le catalogue Glue et Athena exposent les KPI du lot actif.
 
-SageMaker couvre le cycle ML : Processing (features, évaluation indépendante), Training Job LightGBM, Pipelines avec ConditionStep, Model Registry, Batch Transform pour les 16 horizons et endpoint temps réel optionnel. Un HPO SageMaker est disponible mais ne promeut jamais un modèle automatiquement.
+SageMaker couvre le cycle ML : Processing (features, évaluation indépendante), Training Job LightGBM, Pipelines avec ConditionStep, Model Registry, Batch Transform pour les 16 horizons et endpoint serverless temps réel (v14 déployé et invoqué le 5 décembre 2026 : P10/P50/P90 identiques au lot Batch Transform). Un HPO SageMaker est disponible mais ne promeut jamais un modèle automatiquement.
 
 Step Functions orchestre chaque parcours : un workflow parent lisible délègue à des sous-workflows synchrones (entrée, Kafka/Firehose, entraînement-publication, finalisation). Les appels Glue, SageMaker et Step Functions réessaient trois fois les erreurs passagères d'API, jamais un job démarré puis en échec. EventBridge déclenche le mensuel (1er du mois, 02:00 UTC) et le quotidien (04:00 UTC) ; les deux règles restent désactivées pour préserver le crédit. CloudWatch reçoit les erreurs des parents et une alarme par parcours. Durées mesurées : entraînement 23,9 min, inférence 13,0 min, essentiellement le démarrage des machines Glue et SageMaker.
 
@@ -46,7 +46,7 @@ Dernière vérification dans le lab (2026-12-05) : entraînement full-history-cq
 
 ## 5. Intégration du LLM et de l’agent
 
-Le LLM ne calcule aucune prévision. L'agent est un graphe LangGraph à deux nœuds (agent ⇄ outils) : le LLM choisit parmi six outils LangChain en lecture seule — volumes par horizon, qualité du lot, largeurs P10/P90, séries principales, recherche dans les documents et journaux internes, et prévision P10/P50/P90 d'une série lue depuis le modèle SageMaker actif.
+Le LLM ne calcule aucune prévision. L'agent est un graphe LangGraph à deux nœuds (agent ⇄ outils) : le LLM choisit parmi six outils LangChain en lecture seule — volumes par horizon, qualité du lot, largeurs P10/P90, séries principales, recherche dans les documents et journaux internes, et prévision P10/P50/P90 d'une série demandée en temps réel à l'endpoint SageMaker du modèle actif (option --live-endpoint), avec repli tracé sur le lot Batch Transform si l'endpoint est absent.
 
 Le graphe est borné (7 pas, limite de récursion), chaque appel d'outil est validé et tracé, et le rapport final ne peut citer que des chiffres présents dans les observations. Aucune action d'écriture ni commande n'est exposée. La trace JSON accompagne le rapport pour l'audit.
 
