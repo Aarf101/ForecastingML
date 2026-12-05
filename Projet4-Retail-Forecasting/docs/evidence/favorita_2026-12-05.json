@@ -1,0 +1,293 @@
+{
+  "date": "2026-12-05",
+  "data": {
+    "source": "Kaggle Store Sales - Favorita train.csv",
+    "store": "1",
+    "series": 33,
+    "rows": 55539,
+    "start": "2013-01-01",
+    "end": "2017-08-14"
+  },
+  "training": {
+    "execution": "full-history-cqr-20261205-1450",
+    "status": "SUCCEEDED",
+    "duration_min": 23.9,
+    "started": "2026-12-05T14:50:49+01:00",
+    "model_package_version": 14,
+    "interval_method": "lightgbm_quantile_cqr_v1"
+  },
+  "inference": {
+    "execution": "infer-v14-20261205-1515",
+    "status": "SUCCEEDED",
+    "duration_min": 13.0,
+    "started": "2026-12-05T15:15:18+01:00",
+    "forecast_rows": 528,
+    "origin_date": "2017-08-15",
+    "quality_status": "PASSED",
+    "run_id": "8f893e743cbd45c39d38824a268e612c"
+  },
+  "metrics": {
+    "mean": {
+      "test_wape": 0.11992499294620691,
+      "baseline_wape": 0.14463954433196172,
+      "test_rmsle": 0.40037324183894113,
+      "test_bias": 0.021602775046361555,
+      "test_coverage_80": 0.7859172077922078,
+      "test_interval_width": 108.42336356465748
+    },
+    "by_horizon": {
+      "1": {
+        "best_iteration": 302,
+        "valid_wape": 0.10728352660823923,
+        "test_wape": 0.1201875410347198,
+        "test_rmsle": 0.390705452397496,
+        "test_bias": 0.009230282409366353,
+        "baseline_wape": 0.1517458701051006,
+        "interval_margin": 0.0,
+        "test_coverage_80": 0.7781385281385281,
+        "test_interval_width": 104.04905285389188
+      },
+      "2": {
+        "best_iteration": 252,
+        "valid_wape": 0.09981450684880143,
+        "test_wape": 0.11648079321359513,
+        "test_rmsle": 0.4040875572387863,
+        "test_bias": 0.012516395905905704,
+        "baseline_wape": 0.1517458701051006,
+        "interval_margin": 0.058877924235389525,
+        "test_coverage_80": 0.7770562770562771,
+        "test_interval_width": 103.3757659097303
+      },
+      "3": {
+        "best_iteration": 158,
+        "valid_wape": 0.10168682025112663,
+        "test_wape": 0.12075462856771146,
+        "test_rmsle": 0.40306594372587734,
+        "test_bias": 0.01234165579915256,
+        "baseline_wape": 0.1517458701051006,
+        "interval_margin": 0.17698580942630368,
+        "test_coverage_80": 0.7803030303030303,
+        "test_interval_width": 108.57728433870842
+      },
+      "4": {
+        "best_iteration": 214,
+        "valid_wape": 0.10628736617373503,
+        "test_wape": 0.11888571490131986,
+        "test_rmsle": 0.39973594776423205,
+        "test_bias": 0.011879263939274012,
+        "baseline_wape": 0.1517458701051006,
+        "interval_margin": 0.10438460336040165,
+        "test_coverage_80": 0.7943722943722944,
+        "test_interval_width": 106.31150603171903
+      },
+      "5": {
+        "best_iteration": 397,
+        "valid_wape": 0.10812140875984004,
+        "test_wape": 0.12098671034517797,
+        "test_rmsle": 0.40662202205701853,
+        "test_bias": 0.010014312989805554,
+        "baseline_wape": 0.1517458701051006,
+        "interval_margin": 0.10351943359246016,
+        "test_coverage_80": 0.79004329004329,
+        "test_interval_width": 109.53491486106074
+      },
+      "6": {
+        "best_iteration": 339,
+        "valid_wape": 0.11422305752597636,
+        "test_wape": 0.11689746597420099,
+        "test_rmsle": 0.39601095328239283,
+        "test_bias": 0.011465275740603008,
+        "baseline_wape": 0.1517458701051006,
+        "interval_margin": 0.006018417669084406,
+        "test_coverage_80": 0.79004329004329,
+        "test_interval_width": 110.71957510533102
+      },
+      "7": {
+        "best_iteration": 184,
+        "valid_wape": 0.10763326160807811,
+        "test_wape": 0.1137559287078493,
+        "test_rmsle": 0.40111972224122316,
+        "test_bias": 0.03495370639598756,
+        "baseline_wape": 0.1517458701051006,
+        "interval_margin": 0.030584130348895115,
+        "test_coverage_80": 0.7997835497835498,
+        "test_interval_width": 101.9090317647587
+      },
+      "8": {
+        "best_iteration": 301,
+        "valid_wape": 0.11058895116164265,
+        "test_wape": 0.11828061839093439,
+        "test_rmsle": 0.4025665697099545,
+        "test_bias": 0.016408478220761084,
+        "baseline_wape": 0.13661973254469487,
+        "interval_margin": 0.03295317824569748,
+        "test_coverage_80": 0.7911255411255411,
+        "test_interval_width": 112.37240006723212
+      },
+      "9": {
+        "best_iteration": 322,
+        "valid_wape": 0.10582516331622357,
+        "test_wape": 0.12453412291598262,
+        "test_rmsle": 0.39894019077700205,
+        "test_bias": 0.028411576938155842,
+        "baseline_wape": 0.13661973254469487,
+        "interval_margin": 0.0013364962898101001,
+        "test_coverage_80": 0.7738095238095238,
+        "test_interval_width": 111.59571161016224
+      },
+      "10": {
+        "best_iteration": 214,
+        "valid_wape": 0.11130324614816595,
+        "test_wape": 0.12121439511807816,
+        "test_rmsle": 0.3983559949683876,
+        "test_bias": 0.02160096874899592,
+        "baseline_wape": 0.13661973254469487,
+        "interval_margin": 0.033909197041715175,
+        "test_coverage_80": 0.7597402597402597,
+        "test_interval_width": 107.5815144787543
+      },
+      "11": {
+        "best_iteration": 242,
+        "valid_wape": 0.11664107982363023,
+        "test_wape": 0.12530859182020793,
+        "test_rmsle": 0.3977396402564998,
+        "test_bias": 0.030014139317942428,
+        "baseline_wape": 0.13661973254469487,
+        "interval_margin": 0.04094210597770141,
+        "test_coverage_80": 0.7813852813852814,
+        "test_interval_width": 105.3532430809202
+      },
+      "12": {
+        "best_iteration": 221,
+        "valid_wape": 0.11508856594979798,
+        "test_wape": 0.12614438907667233,
+        "test_rmsle": 0.3940862827472456,
+        "test_bias": 0.0313853848211115,
+        "baseline_wape": 0.13661973254469487,
+        "interval_margin": 0.24504532356109854,
+        "test_coverage_80": 0.7857142857142857,
+        "test_interval_width": 112.07428418030015
+      },
+      "13": {
+        "best_iteration": 334,
+        "valid_wape": 0.12181941484417683,
+        "test_wape": 0.11733968251715675,
+        "test_rmsle": 0.40706769451444214,
+        "test_bias": 0.02584101744414965,
+        "baseline_wape": 0.13661973254469487,
+        "interval_margin": 0.009131656528732905,
+        "test_coverage_80": 0.8084415584415584,
+        "test_interval_width": 111.95219423693906
+      },
+      "14": {
+        "best_iteration": 257,
+        "valid_wape": 0.11362495734634907,
+        "test_wape": 0.1159275219109148,
+        "test_rmsle": 0.4056205940641064,
+        "test_bias": 0.03658195381890462,
+        "baseline_wape": 0.13661973254469487,
+        "interval_margin": 0.005289249559664064,
+        "test_coverage_80": 0.79004329004329,
+        "test_interval_width": 104.60286816447135
+      },
+      "15": {
+        "best_iteration": 386,
+        "valid_wape": 0.11885070041624102,
+        "test_wape": 0.11859320471350826,
+        "test_rmsle": 0.3970757942999897,
+        "test_bias": 0.026878884111891207,
+        "baseline_wape": 0.14783674538140956,
+        "interval_margin": 0.0,
+        "test_coverage_80": 0.8062770562770563,
+        "test_interval_width": 117.98677755706028
+      },
+      "16": {
+        "best_iteration": 208,
+        "valid_wape": 0.12119850123671727,
+        "test_wape": 0.12350857793128092,
+        "test_rmsle": 0.40317150937840385,
+        "test_bias": 0.026121104139777876,
+        "baseline_wape": 0.14783674538140956,
+        "interval_margin": 0.004063352332810557,
+        "test_coverage_80": 0.7683982683982684,
+        "test_interval_width": 106.77769279347994
+      }
+    }
+  },
+  "previous": {
+    "version": 13,
+    "history": "2016-08-15 → 2017-08-14 (1 an)",
+    "test_wape": 0.14585807891244268,
+    "baseline_wape": 0.14463954433196172,
+    "coverage_80": 0.7075892857142857,
+    "interval_width": 129.96844747402344,
+    "by_horizon": {
+      "1": 0.14526961246324216,
+      "2": 0.14158100017966394,
+      "3": 0.1412976051354456,
+      "4": 0.14490979646226543,
+      "5": 0.1552203943564658,
+      "6": 0.13622162403723284,
+      "7": 0.12632606054874368,
+      "8": 0.1417973395537927,
+      "9": 0.1451030558373975,
+      "10": 0.15305054383374805,
+      "11": 0.16082094580192366,
+      "12": 0.14854833334206208,
+      "13": 0.13538708449239364,
+      "14": 0.1392605747927637,
+      "15": 0.15756103677593983,
+      "16": 0.16137425498600227
+    }
+  },
+  "ablation": {
+    "protocol": "banc local, même code de features et même découpage que train_entry, 16 horizons, magasin 1",
+    "one_year": {
+      "wape": 0.1455,
+      "coverage_80": 0.704,
+      "note": "reproduit v13 (lab 0.1459)"
+    },
+    "one_year_conformal": {
+      "wape": 0.1455,
+      "coverage_80": 0.782
+    },
+    "small_trees_one_year": {
+      "wape": 0.1401,
+      "coverage_80": 0.756
+    },
+    "ratio_target_one_year": {
+      "wape": 0.1522,
+      "coverage_80": 0.764
+    },
+    "two_years": {
+      "wape": 0.1222,
+      "coverage_80": 0.723
+    },
+    "three_years": {
+      "wape": 0.1211,
+      "coverage_80": 0.762
+    },
+    "full_history": {
+      "wape": 0.1188,
+      "coverage_80": 0.776
+    },
+    "full_history_conformal": {
+      "wape": 0.1188,
+      "coverage_80": 0.79
+    },
+    "small_trees_full": {
+      "wape": 0.1302,
+      "coverage_80": 0.789
+    },
+    "num_leaves_31_full": {
+      "wape": 0.1221,
+      "coverage_80": 0.782
+    },
+    "yearly_lag": {
+      "wape": 0.1201,
+      "coverage_80": 0.759
+    },
+    "baseline_wape": 0.1446
+  },
+  "tests": 356
+}

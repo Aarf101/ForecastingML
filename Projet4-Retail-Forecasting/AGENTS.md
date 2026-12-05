@@ -101,12 +101,12 @@ intervalles, séries, documents, prédictions du modèle SageMaker actif), sans
 action d'écriture ni commande ; budget de pas et trace auditable. Le PDF autorise Hugging Face/OpenLLM sur
 SageMaker si Bedrock est inaccessible ; Ollama est le backend local historique.
 
-Dernière validation AWS historique : v8 médian, WAPE 0,404595, 19 200 sorties,
-ancien dataset synthétique ; notebook arrêté et horaires désactivés à ce contrôle.
-Voir docs/evidence/median_aws_integration.json. Ne pas affirmer un état AWS courant
-sans contrôle. Favorita réel a été importé/rejoué (Kafka/Firehose)/nettoyé le 30 novembre ;
-entraînement interrompu sur demande, aucune publication réelle active.
-La nouvelle finalisation qualité/Athena/rapport n'est pas encore validée en AWS.
+Dernière validation AWS (5 décembre 2026) : Favorita magasin 1 (33 familles,
+historique 2013-01-01 → 2017-08-14), modèle v14 avec P10/P90 calibrés (CQR) :
+WAPE 0,1199 contre 0,1446 baseline, couverture 78,6 %. Entraînement et inférence
+CSV (streaming) réussis ; voir docs/evidence/favorita_2026-12-05.json. Ne pas
+affirmer un état AWS courant sans contrôle. Ancienne référence synthétique v8 :
+docs/evidence/median_aws_integration.json.
 
 Les anciens lanceurs Kinesis, orchestrateur Lambda/gate, bootstrap monolithiques,
 CloudFormation alternatif et expériences Chronos/médiane terminées ont été retirés.

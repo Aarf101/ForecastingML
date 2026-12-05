@@ -1,63 +1,61 @@
 # Rapport final - Retail ML Forecasting
 
-Validation du 26 novembre 2026.
+Validation AWS du 2026-12-05 (Favorita).
 
 ## 1. Besoin et pipeline complet
 
-L'application aide un responsable des achats à examiner les ventes attendues par magasin et article. Elle produit une prévision pour chacun des 16 jours suivant la dernière observation, puis une bande P10/P90. Elle ne passe aucune commande automatiquement.
+Un responsable des achats doit savoir, chaque matin, combien chaque rayon d'un magasin va vendre dans les 16 prochains jours, avec une fourchette de risque. L'application prévoit les ventes observées de J+1 à J+16 par couple (magasin, famille de produits) et fournit une médiane P50 et une bande P10/P90. Elle ne passe aucune commande : elle éclaire une décision humaine.
 
-Le jeu effectivement évalué contient 876 000 ventes synthétiques : 20 magasins, 60 articles et 730 jours, du 1er janvier 2023 au 30 décembre 2024. Les dates cibles de la démonstration sont donc du 31 décembre 2024 au 15 janvier 2025. Elles ne représentent pas des ventes réelles de novembre 2026.
+Les données sont réelles : le fichier train.csv du concours Kaggle « Store Sales – Time Series Forecasting » (Corporación Favorita  Équateur). Pour tenir dans le budget du Learner Lab  le parcours utilise le magasin 1 et ses 33 familles  du 2013-01-01 au 2017-08-14  soit 55 539 lignes (date  magasin  famille  ventes  nombre d'articles en promotion). Le même code accepte les 54 magasins : seul le coût change.
 
-Le transport temps réel est Kafka open-source sur EC2, relayé vers Firehose DirectPut puis S3. Cette branche a été validée précédemment avec 20 000 événements ; les preuves et leur date sont conservées dans le dépôt. Le test complet du 26 novembre part des objets raw déjà présents dans S3.
+Le parcours mensuel (Step Functions retail-csv-training) importe le CSV déposé sous uploads/ avec Glue, rejoue le dernier jour observé dans Kafka sur EC2, le relaie par Firehose vers S3 et vérifie la livraison avant de lancer l'ETL Glue. SageMaker Pipelines calcule alors les features, entraîne, évalue indépendamment, applique le seuil de qualité, inscrit le modèle au registre puis valide un Batch Transform candidat avant de publier le manifeste actif.
 
-Le workflow mensuel exécute Glue, puis un pilote Processing qui attend SageMaker Pipelines : préparation des features, entraînement, évaluation indépendante, gate et inscription au registre. Un Batch Transform candidat est validé avant publication du manifeste actif. Le workflow quotidien réexécute Glue et l'inférence sur le modèle actif, sans entraînement.
+Le parcours quotidien (retail-csv-inference) reçoit le CSV du nouveau jour, le fait passer par la même chaîne Kafka → Firehose → Glue, prépare les features sur l'historique actif, lance le Batch Transform du modèle actif puis la finalisation : contrôle qualité, KPI Athena et rapport IA facultatif, avant de remplacer le manifeste par une écriture conditionnelle S3.
 
 ## 2. Services AWS et substitutions du Learner Lab
 
-S3 conserve raw, curated, features, modèles, évaluations, prévisions et rapports. Glue transforme les événements en Parquet dédupliqué. SageMaker Processing, Training, Pipelines, HPO, Model Registry, Batch Transform et l'endpoint d'inférence sont utilisés selon les preuves d'exécution jointes.
+S3 est le lac unique : uploads/, raw/ (JSON.gz Firehose), curated/ (Parquet dédupliqué), modèles, prévisions immuables sous forecast/runs/, qualité, KPI et rapports. Glue (PySpark) assure l'import CSV et l'ETL ; le catalogue Glue et Athena exposent les KPI du lot actif.
 
-Step Functions orchestre les jobs avec attente de leur état terminal. EventBridge définit le mensuel à 02:00 UTC le premier du mois et le quotidien à 04:00 UTC. Les deux horaires restent désactivés pour limiter la consommation du crédit. CloudWatch conserve les journaux ; Athena produit les KPI ; Streamlit est hébergé sur le notebook SageMaker.
+SageMaker couvre le cycle ML : Processing (features, évaluation indépendante), Training Job LightGBM, Pipelines avec ConditionStep, Model Registry, Batch Transform pour les 16 horizons et endpoint temps réel optionnel. Un HPO SageMaker est disponible mais ne promeut jamais un modèle automatiquement.
 
-MSK refusé par les permissions du lab est remplacé par Kafka sur EC2. Streamlit remplace QuickSight. Ollama sert le LLM textuel optionnel et LangChain gère le prompt. Ces choix préservent les fonctions attendues, sans prétendre avoir exécuté les services remplacés.
+Step Functions orchestre chaque parcours : un workflow parent lisible délègue à des sous-workflows synchrones (entrée, Kafka/Firehose, entraînement-publication, finalisation). Les appels Glue, SageMaker et Step Functions réessaient trois fois les erreurs passagères d'API, jamais un job démarré puis en échec. EventBridge déclenche le mensuel (1er du mois, 02:00 UTC) et le quotidien (04:00 UTC) ; les deux règles restent désactivées pour préserver le crédit. CloudWatch reçoit les erreurs des parents et une alarme par parcours. Durées mesurées : entraînement 23,9 min, inférence 13,0 min, essentiellement le démarrage des machines Glue et SageMaker.
 
-Les diagrammes du dépôt décrivent l'architecture de référence. Les options non démontrées, notamment Model Monitor ou un dashboard QuickSight natif, ne doivent pas être confondues avec les composants validés. Les identifiants de jobs, statuts et résultats des preuves JSON font foi.
+Substitutions imposées par le lab : MSK est refusé, Kafka open-source tourne sur EC2 (piloté par SSM) ; Bedrock n'est pas accessible, le LLM Hugging Face est hébergé sur SageMaker comme le prévoit le sujet ; QuickSight est hors lab, le dashboard Streamlit tourne sur un notebook SageMaker. Tous les services passent par l'unique LabRole.
 
 ## 3. Modèle et choix des hyperparamètres
 
-Le modèle global est LightGBM, partagé entre magasins et articles. La stratégie directe utilise un booster de moyenne par horizon et deux boosters quantiles (alpha 0,1 et 0,9), soit 48 boosters pour 16 jours. La moyenne n'est pas présentée comme un quantile P50.
+Le modèle est un LightGBM global, partagé par toutes les séries, en stratégie directe : un booster par horizon (16), plus deux boosters quantiles P10 et P90 par horizon, soit 48 boosters. La stratégie directe évite d'accumuler les erreurs d'une prévision récursive. L'objectif du point central est la régression quantile à 0,5 (médiane), cohérente avec la métrique WAPE.
 
-Le modèle de référence du pipeline utilise au plus 400 arbres, un learning rate de 0,05, 63 feuilles et un arrêt anticipé après 40 itérations sans amélioration sur la validation. Les mêmes paramètres de structure servent aux quantiles, avec objectif et métrique quantile. Ces choix privilégient un calcul tabulaire reproductible et un temps d'exécution borné.
+Features disponibles à l'origine t uniquement : retards 1/7/14/21/28/35 jours, moyennes et écarts-types glissants 7/14/28 jours, maximum 14 jours, promotion du jour, calendrier de l'origine et de la date cible (jour de semaine, mois, saisonnalité annuelle). Les jours absents restent inconnus et ne sont jamais imputés à zéro. Le découpage est temporel et purgé : test sur les 28 dernières origines, validation sur les 56 précédentes, sans cible qui franchit une frontière.
 
-Le HPO AWS terminé explore six essais planifiés sur J+1, en minimisant uniquement valid_wape. Résultat gagnant : 0.416682. Paramètres : {"learning-rate": "0.13301296360901763", "n-estimators": "388", "num-leaves": "65"}. Les compteurs réels des essais sont conservés dans les preuves. Cette exploration sur un horizon ne démontre pas l'optimum commun des 16 horizons et ne remplace pas automatiquement le modèle de référence.
+Hyperparamètres : learning rate 0,05, 63 feuilles, 40 exemples minimum par feuille, sous-échantillonnage 0,8 des lignes et colonnes, régularisation L2 = 1, au plus 400 arbres avec arrêt anticipé après 40 itérations sans gain sur la validation. Des arbres plus petits (15 feuilles, learning rate 0,03) ont été testés : WAPE 0,1302 contre 0,1188, donc rejetés.
 
-Les features comprennent les retards, moyennes et écarts-types glissants calendaires, identifiants encodés avec un vocabulaire figé et calendrier de la cible. Stock et rupture sont exclus. Les jours absents restent inconnus : ils ne deviennent pas des ventes nulles. Le catalogue actif est déterminé à la dernière origine, avec contrôle des séries récemment absentes.
+Le levier décisif a été l'historique. Le modèle v13 n'avait vu qu'un an (WAPE 0,1459, baseline 0,1446 : pas de gain). Avec tout l'historique du magasin (2013-2017), les arbres apprennent les saisonnalités et les effets de promotion : WAPE 0,1199. Un retard annuel (lag 364) n'apporte rien de plus (WAPE 0,1201) et n'a pas été retenu.
 
-Le split est temporel, avec validation de 56 jours et test de 28 jours. Les labels sont purgés aux frontières pour qu'une cible future de train n'entre pas dans la validation ou le test. Il n'y a pas de découpage aléatoire. L'évaluation est à origines glissantes : chaque origine utilise uniquement son historique disponible.
+Les quantiles bruts couvraient seulement 70,8% des ventes pour 80 % visé. Une calibration conforme (CQR) calcule sur la validation, pour chaque horizon, la marge qui ramène la couverture au niveau nominal ; elle est stockée dans l'artefact et appliquée au serving comme à l'évaluation indépendante.
 
-## 4. Évaluation indépendante et incertitude
+## 4. Évaluation et résultats
 
-L'étape Processing recharge les boosters et les features de son exécution et recalcule les métriques sur le test. WAPE moyen des 16 horizons : 0.422609, baseline saisonnière : 0.559139, gain relatif : 24.42%. RMSLE moyen : 0.538387. La baseline utilise la dernière date connue du même jour de semaine que la cible.
+Sur les 16 horizons, le WAPE moyen test du modèle actif est 0,1199 contre 0,1446 pour la baseline saisonnière (même jour de semaine, dernière valeur connue), soit un gain de 17,1%. Le modèle bat la baseline sur 16 horizons sur 16. RMSLE moyen 0,4004, biais 2,2%.
 
-Les P10/P90 proviennent d'objectifs de régression quantile, et non d'un pourcentage arbitraire autour de la moyenne. Les deux valeurs sont ordonnées en cas de croisement et écrêtées à zéro. Couverture empirique de l'intervalle sur le test : 78.29%, pour 80 % nominal. Pinball loss et largeur sont recalculées par horizon dans independent_details.
+La bande P10/P90 couvre 78,6% des ventes du test pour 80 % nominal, avec une largeur moyenne de 108,4 unités contre 130,0 pour l'ancien modèle : plus juste et plus étroite. Une couverture moyenne n'est pas une garantie série par série, et on ne somme pas des P90 quotidiens pour obtenir un P90 cumulé.
 
-La couverture nominale n'est pas une garantie individuelle, ni une calibration conforme. Il ne faut pas sommer les P90 quotidiens pour prétendre obtenir un P90 de demande cumulée. Une politique de stock nécessite aussi coûts, délais, niveaux de service et données de demande perdue.
+L'étape Processing d'évaluation recharge les boosters et recalcule WAPE, RMSLE, couverture et pinball loss sur ses propres features ; le seuil (WAPE moyen ≤ 0,45) n'approuve que si ce recalcul est complet. La publication du manifeste deployment/active.json est conditionnelle (IfMatch) : une exécution concurrente ou une sortie invalide laisse l'ancien modèle actif.
 
-## 5. Publication et intégration du LLM
+Dernière vérification dans le lab (2026-12-05) : entraînement full-history-cqr-20261205-1450 SUCCEEDED, modèle v14 approuvé ; inférence infer-v14-20261205-1515 SUCCEEDED, 528 prévisions (33 séries × 16 jours) à partir du 2017-08-15, contrôle qualité PASSED.
 
-L'approbation automatique est réservée au pipeline avec évaluation indépendante complète et WAPE moyen inférieur ou égal à 0,45. Les parcours autonomes d'inscription conservent PendingManualApproval. Le registre seul ne sélectionne jamais le modèle du dashboard.
+## 5. Intégration du LLM et de l’agent
 
-Chaque fichier de prévisions est immuable sous forecast/runs. Le manifeste deployment/active.json lie modèle, artefact, métriques et clé du fichier validé. La publication utilise IfMatch ou IfNoneMatch ; une concurrence laisse l'ancien manifeste intact. previous conserve le dernier résultat, sans historique récursif infini. Les sorties incomplètes, non finies, négatives ou aux quantiles inversés sont refusées.
+Le LLM ne calcule aucune prévision. L'agent est un graphe LangGraph à deux nœuds (agent ⇄ outils) : le LLM choisit parmi six outils LangChain en lecture seule — volumes par horizon, qualité du lot, largeurs P10/P90, séries principales, recherche dans les documents et journaux internes, et prévision P10/P50/P90 d'une série lue depuis le modèle SageMaker actif.
 
-Le LLM n'entraîne pas le modèle et ne calcule pas les prévisions. La chaîne LangChain est explicite : agrégations déterministes, PromptTemplate, backend Ollama qwen2.5:3b, puis validation. Le rapport contient trois phrases d'analyse et deux actions. Le décodage Ollama est contraint par un schéma JSON : les trois faits sont recopiés exactement et les deux actions choisies parmi des recommandations autorisées. Une validation indépendante du texte refuse toute reformulation factuelle, doublon d’action ou affirmation ajoutée avant publication.
+Le graphe est borné (7 pas, limite de récursion), chaque appel d'outil est validé et tracé, et le rapport final ne peut citer que des chiffres présents dans les observations. Aucune action d'écriture ni commande n'est exposée. La trace JSON accompagne le rapport pour l'audit.
 
-Le backend Ollama de la démonstration tourne localement ; les prévisions sont lues depuis le manifeste AWS et le rapport validé est enregistré localement puis dans S3. Il n'y a ni agent autonome, ni RAG, ni décision de réassort automatique. La validation formelle du texte ne garantit pas toutes ses interprétations métier : une relecture humaine reste nécessaire.
+Le modèle de langage est Qwen2.5-0.5B-Instruct servi par le conteneur Hugging Face sur un endpoint SageMaker (Bedrock inaccessible). Dans le parcours quotidien, ai_report=true produit le rapport avant publication ; l'endpoint n'est jamais créé implicitement, ce qui maîtrise le coût. En local, le même graphe fonctionne avec Ollama.
 
-## 6. Dashboard, démonstration et exploitation
+## 6. Dashboard, exploitation et limites
 
-Le dashboard affiche les prévisions actives, le modèle, l'origine, les 16 horizons, l'historique, les P10/P90 et les KPI. Des filtres magasin, article et horizon permettent d'examiner les séries. En mode AWS, aucun ancien fichier local ne remplace silencieusement un manifeste absent. Le mode s3mock utilise les résultats locaux.
+Le dashboard Streamlit, hébergé sur le notebook SageMaker, lit le manifeste actif : prévu vs réalisé, bande P10/P90, signaux de dérive, liste des risques de rupture, KPI Athena, version du modèle, et un chat qui interroge l'agent sur le lot affiché.
 
-La vue Athena forecast_active sélectionne le fichier désigné par le manifeste. Un nouveau run n'exige donc aucune modification de catalogue. Le navigateur réel vérifie le chargement et les graphiques du Streamlit hébergé ; la vidéo de deux minutes enregistre cette interface et ses interactions.
+Reproduction : make setup, make aws-workflows-up, dépôt du CSV sous uploads/, puis exécution de retail-csv-training et retail-csv-inference depuis la console. La suite de 356 tests tourne sans AWS, Docker ni Kafka réels.
 
-Pour reproduire : make test ; make aws-workflows-up ; make aws-training-run ; make aws-inference-run ; make athena ; make aws-dashboard. Le brief utilise make brief avec le backend Ollama démarré. Les exigences de dépendances et les limites du rôle Learner Lab sont décrites dans les runbooks.
-
-Après la validation, le notebook a été arrêté, l'endpoint de test supprimé et aucun job du projet n'est resté actif. Les deux horaires sont désactivés. La suite locale compte 150 tests réussis ; la vidéo dure exactement 120 secondes. Le lac S3, les modèles et le disque du notebook sont conservés : leur stockage peut continuer à être facturé. La répétition orale doit être effectuée par les étudiants avec le script de dix minutes fourni.
+Limites : un seul magasin pour le budget ; la cible est la vente observée, pas la demande perdue pendant les ruptures ; les jours fériés équatoriens ne sont pas encore fournis au modèle ; Model Monitor n'est pas déployé ; le petit LLM impose un rapport court et vérifié. Après la démonstration, il faut arrêter l'instance EC2 Kafka, le notebook et tout endpoint.
