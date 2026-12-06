@@ -181,7 +181,9 @@ def sections(ev):
             "le LLM choisit parmi six outils LangChain en lecture seule — volumes par horizon, qualité du lot, "
             "largeurs P10/P90, séries principales, recherche dans les documents et journaux internes, et "
             "prévision P10/P50/P90 d'une série demandée en temps réel à l'endpoint SageMaker du modèle actif "
-            "(option --live-endpoint), avec repli tracé sur le lot Batch Transform si l'endpoint est absent.",
+            "(option --live-endpoint), avec repli tracé sur le lot Batch Transform si l'endpoint est absent. "
+            "Exécution du 6 décembre 2026 avec le LLM du lab : prévision servie par l'endpoint "
+            "(source « endpoint »), trace dans docs/evidence/agent_live_2026-12-06.*.",
             "Le graphe est borné (7 pas, limite de récursion), chaque appel d'outil est validé et tracé, et le "
             "rapport final ne peut citer que des chiffres présents dans les observations. Aucune action "
             "d'écriture ni commande n'est exposée. La trace JSON accompagne le rapport pour l'audit.",
@@ -193,7 +195,8 @@ def sections(ev):
         ('6. Dashboard, exploitation et limites', [
             "Le dashboard Streamlit, hébergé sur le notebook SageMaker, lit le manifeste actif : prévu vs "
             "réalisé, bande P10/P90, signaux de dérive, liste des risques de rupture, KPI Athena, version du "
-            "modèle, et un chat qui interroge l'agent sur le lot affiché.",
+            "modèle, et un chat qui interroge l'agent sur le lot affiché. Vérifié dans un navigateur le "
+            "6 décembre 2026 sur le lot v14 (capture docs/evidence/dashboard_2026-12-06.png).",
             f"Reproduction : make setup, make aws-workflows-up, dépôt du CSV sous uploads/, puis exécution de "
             f"retail-csv-training et retail-csv-inference depuis la console. La suite de {ev['tests']} tests "
             "tourne sans AWS, Docker ni Kafka réels.",

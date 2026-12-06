@@ -107,7 +107,9 @@ historique 2013-01-01 → 2017-08-14), modèle v14 avec P10/P90 calibrés (CQR) 
 WAPE 0,1199 contre 0,1446 baseline, couverture 78,6 %. Entraînement et inférence
 CSV (streaming) réussis ; endpoint serverless v14 invoqué (P10/P50/P90 identiques au
 Batch Transform) ; voir docs/evidence/favorita_2026-12-05.json. Backtest 6 plis
-(nov. 2016 → août 2017) : 6/6 plis gagnés, gain moyen 16,5 % (4,9 % à 25,6 %). CI GitHub Actions :
+(nov. 2016 → août 2017) : 6/6 plis gagnés, gain moyen 16,5 % (4,9 % à 25,6 %).
+Le 6 décembre : agent `--live-endpoint` servi par l'endpoint (docs/evidence/agent_live_2026-12-06.*)
+et dashboard vérifié au navigateur sur le notebook (docs/evidence/dashboard_2026-12-06.png). CI GitHub Actions :
 `../.github/workflows/tests.yml` (tests hors ligne). Ne pas
 affirmer un état AWS courant sans contrôle. Ancienne référence synthétique v8 :
 docs/evidence/median_aws_integration.json.

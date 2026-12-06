@@ -141,7 +141,8 @@ with st.sidebar:
     if "test_wape" in metrics and "baseline_wape" in metrics:
         wape_model = metrics["test_wape"]
         wape_base = metrics["baseline_wape"]
-        st.metric("Modèle", f"{wape_model:.1%}", f"{100 * (wape_model - wape_base):+.1f} points vs baseline")
+        st.metric("Modèle", f"{wape_model:.1%}", f"{100 * (wape_model - wape_base):+.1f} points vs baseline",
+                  delta_color="inverse")  # WAPE plus bas = meilleur : baisse en vert
         st.metric("Baseline saisonnière", f"{wape_base:.1%}")
     else:
         st.caption("Métriques d'évaluation indisponibles.")
@@ -196,7 +197,7 @@ if len(series):
             st.caption("Intervalle P10/P90 : régressions quantiles calibrées (conformal) sur la validation ; 80 % visé en moyenne, sans garantie par série.")
         fig.update_layout(height=380, margin=dict(l=10, r=10, t=30, b=10),
                           legend=dict(orientation="h", y=1.1))
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, width="stretch")
     with c2:
         total_hist = hist["units"].tail(28).mean()
         total_fut = fut["forecast_units"].mean() if len(fut) else 0
@@ -215,14 +216,16 @@ with left:
     )
     fig = px.bar(top[::-1], orientation="h", labels={"value": "unités", "item_id": ""})
     fig.update_layout(height=360, showlegend=False, margin=dict(l=10, r=10, t=10, b=10))
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, width="stretch")
 
 with right:
     st.subheader("Prévisions par magasin")
     by_store = view.groupby("store_id")["forecast_units"].sum().sort_values(ascending=False)
     fig = px.bar(by_store, labels={"value": "unités", "store_id": ""})
+    # Identifiants de magasin : axe catégoriel (sinon « 1 » devient une échelle 0,6–1,4).
+    fig.update_xaxes(type="category", title_text="magasin")
     fig.update_layout(height=360, showlegend=False, margin=dict(l=10, r=10, t=10, b=10))
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, width="stretch")
 
 # ---- liste de risque -------------------------------------------------------
 st.subheader("⚠️ Séries à surveiller (volatilité élevée)")
@@ -233,8 +236,11 @@ stats = (
     .reset_index()
 )
 stats["variation"] = stats["ecart_type"] / stats["moyenne"].replace(0, pd.NA)
+# Sous 1 unité/jour, le coefficient de variation explose sans enjeu de stock :
+# ces séries quasi vides masqueraient les séries volatiles qui comptent.
+MIN_DAILY_UNITS = 1.0
 risk = (
-    stats.merge(
+    stats[stats["moyenne"] >= MIN_DAILY_UNITS].merge(
         view.groupby(["store_id", "item_id"])["forecast_units"].sum().reset_index(),
         on=["store_id", "item_id"],
         how="inner",
@@ -253,12 +259,13 @@ st.dataframe(
             "forecast_units": "unités prévues",
         }
     ),
-    use_container_width=True,
+    width="stretch",
     hide_index=True,
 )
 st.caption(
     "Coefficient de variation = écart-type / moyenne sur 28 jours. "
-    "Plus il est élevé, plus les ventes observées sont irrégulières. "
+    "Plus il est élevé, plus les ventes observées sont irrégulières ; "
+    "séries sous 1 unité/jour exclues. "
     "Une décision de stock exige aussi délais, coûts et niveau de service."
 )
 

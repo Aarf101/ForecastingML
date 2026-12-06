@@ -242,3 +242,21 @@ def test_forecast_tool_prefers_live_endpoint_and_falls_back_to_batch(forecast):
     batch = _tools(forecast)["forecast"].invoke({"store_id": store, "item_id": item})
     assert batch["source"] == "batch_transform" and batch["by_horizon"]
     assert "endpoint arrêté" in forecast.attrs["live_forecast_error"]
+
+
+def test_incomplete_forecast_call_uses_a_series_already_observed(forecast):
+    # Réponse observée avec Qwen2.5-0.5B sur le lab : « forecast=PRODUCE », sans magasin.
+    calls = []
+    forecast.attrs["live_forecast"] = lambda s, i: calls.append((s, i)) or [
+        {"horizon": 1, "forecast_units": 3.0, "p10": 1.0, "p90": 5.0}]
+    item = str(forecast.item_id.iloc[-1])
+    replies = iter(["series", f"forecast={item}", "quality", "summary", "Vérifier les stocks."])
+    result = run_agent(forecast, lambda prompt: next(replies), max_steps=5)
+    step = next(s for s in result["trace"] if s.get("tool") == "forecast")
+    assert step["arguments"]["item_id"] == item and calls == [(step["arguments"]["store_id"], item)]
+
+
+def test_forecast_without_any_observed_series_is_still_rejected(forecast):
+    result = run_agent(forecast, sequence([{"tool": "forecast", "arguments": {}},
+        {"tool": "summary", "arguments": {}}, {"tool": "quality", "arguments": {}}, final()]))
+    assert "forecast exige store_id et item_id" in result["trace"][0]["error"]
