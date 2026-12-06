@@ -40,6 +40,8 @@ Sur les 16 horizons, le WAPE moyen test du modèle actif est 0,1199 contre 0,144
 
 La bande P10/P90 couvre 78,6% des ventes du test pour 80 % nominal, avec une largeur moyenne de 108,4 unités contre 130,0 pour l'ancien modèle : plus juste et plus étroite. Une couverture moyenne n'est pas une garantie série par série, et on ne somme pas des P90 quotidiens pour obtenir un P90 cumulé.
 
+Robustesse — backtest à origines glissantes (infra/sagemaker/backtest.py) : le même entraînement est rejoué sur 6 fenêtres de test de 28 jours espacées de huit semaines, de novembre 2016 à août 2017, période de Noël comprise. Le modèle bat la baseline sur 6 plis sur 6 : WAPE moyen 0,161 ± 0,044 contre 0,193 ± 0,054, gain moyen 16,5% (de 4,9% à 25,6%). Couverture P10/P90 moyenne 79,1%. Le pli le plus faible (fin 2017-02-27, 14 horizons gagnés sur 16) montre que l'avance sur la baseline varie selon la période.
+
 L'étape Processing d'évaluation recharge les boosters et recalcule WAPE, RMSLE, couverture et pinball loss sur ses propres features ; le seuil (WAPE moyen ≤ 0,45) n'approuve que si ce recalcul est complet. La publication du manifeste deployment/active.json est conditionnelle (IfMatch) : une exécution concurrente ou une sortie invalide laisse l'ancien modèle actif.
 
 Dernière vérification dans le lab (2026-12-05) : entraînement full-history-cqr-20261205-1450 SUCCEEDED, modèle v14 approuvé ; inférence infer-v14-20261205-1515 SUCCEEDED, 528 prévisions (33 séries × 16 jours) à partir du 2017-08-15, contrôle qualité PASSED.

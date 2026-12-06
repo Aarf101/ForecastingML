@@ -18,6 +18,7 @@ les fichiers ; n'ouvrir ensuite que ceux qui concernent la tâche.
 | `make aws-inventory` / `make kafka-status` | état SageMaker / EC2 |
 | `make athena` / `make brief` | KPI / rapport LLM optionnel |
 | `make sagemaker-tune` | HPO optionnel, aucune promotion automatique |
+| `python -m infra.sagemaker.backtest` | backtest local à origines glissantes (preuve docs/evidence/backtest_*.json) |
 | `make sagemaker-deploy[-invoke\|-down]` | endpoint serverless du modèle actif ; `brief --live-endpoint` le fait interroger par l'agent |
 | `make test` | tests hors ligne ; installer .[dev,llm] |
 | `make diagram` / `make slides` / `make report-final` | livrables, installer .[docs] |
@@ -105,7 +106,8 @@ Dernière validation AWS (5 décembre 2026) : Favorita magasin 1 (33 familles,
 historique 2013-01-01 → 2017-08-14), modèle v14 avec P10/P90 calibrés (CQR) :
 WAPE 0,1199 contre 0,1446 baseline, couverture 78,6 %. Entraînement et inférence
 CSV (streaming) réussis ; endpoint serverless v14 invoqué (P10/P50/P90 identiques au
-Batch Transform) ; voir docs/evidence/favorita_2026-12-05.json. CI GitHub Actions :
+Batch Transform) ; voir docs/evidence/favorita_2026-12-05.json. Backtest 6 plis
+(nov. 2016 → août 2017) : 6/6 plis gagnés, gain moyen 16,5 % (4,9 % à 25,6 %). CI GitHub Actions :
 `../.github/workflows/tests.yml` (tests hors ligne). Ne pas
 affirmer un état AWS courant sans contrôle. Ancienne référence synthétique v8 :
 docs/evidence/median_aws_integration.json.

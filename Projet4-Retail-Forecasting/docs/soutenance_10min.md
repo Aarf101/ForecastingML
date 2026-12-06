@@ -32,7 +32,7 @@ L'agent est un graphe LangGraph : le LLM choisit parmi six outils en lecture seu
 
 ## 5:30–6:00 · Slide 5 — lire les résultats
 
-Sur le test, la version 14 obtient un WAPE de 0,120 contre 0,145 pour la baseline saisonnière, soit environ dix-sept pour cent d'erreur en moins, et elle gagne sur les seize horizons. La bande P10–P90 couvre 78,6 % des ventes, pour un objectif de quatre-vingts, et elle est plus étroite qu'avant. La version précédente, entraînée sur un an, perdait légèrement contre la baseline.
+Sur le test, la version 14 obtient un WAPE de 0,120 contre 0,145 pour la baseline saisonnière, soit environ dix-sept pour cent d'erreur en moins, et elle gagne sur les seize horizons. La bande P10–P90 couvre 78,6 % des ventes, pour un objectif de quatre-vingts, et elle est plus étroite qu'avant. La version précédente, entraînée sur un an, perdait légèrement contre la baseline. Pour vérifier que ce n'est pas un hasard de fenêtre, nous avons rejoué le même entraînement sur six périodes de test, Noël compris : le modèle gagne les six fois, avec un gain moyen de seize et demi pour cent, entre cinq et vingt-six selon la période.
 
 Nous allons maintenant voir l'interface hébergée sur le notebook AWS.
 

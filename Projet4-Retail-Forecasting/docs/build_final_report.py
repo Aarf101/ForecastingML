@@ -19,8 +19,26 @@ from reportlab.platypus import (Image, PageBreak, Paragraph, SimpleDocTemplate,
 
 ROOT = Path(__file__).resolve().parents[1]
 EVIDENCE = ROOT / 'docs/evidence/favorita_2026-12-05.json'
+BACKTEST = ROOT / 'docs/evidence/backtest_favorita_2026-12-06.json'
 OUT = ROOT / 'output/pdf/rapport_final.pdf'
 CHART = ROOT / 'docs/diagrams/wape_by_horizon.png'
+
+
+def backtest_paragraph():
+    """Résumé du backtest à origines glissantes, lu dans sa preuve JSON."""
+    import json
+    bt = json.loads(BACKTEST.read_text(encoding='utf-8'))
+    s, folds = bt['summary'], bt['folds']
+    worst = min(folds, key=lambda f: (f['baseline_wape'] - f['test_wape']) / f['baseline_wape'])
+    return (f"Robustesse — backtest à origines glissantes (infra/sagemaker/backtest.py) : le même entraînement est "
+            f"rejoué sur {s['folds']} fenêtres de test de 28 jours espacées de huit semaines, de novembre 2016 à "
+            f"août 2017, période de Noël comprise. Le modèle bat la baseline sur {s['folds_won']} plis sur "
+            f"{s['folds']} : WAPE moyen {num(s['test_wape_mean'], 3)} ± {num(s['test_wape_std'], 3)} contre "
+            f"{num(s['baseline_wape_mean'], 3)} ± {num(s['baseline_wape_std'], 3)}, gain moyen "
+            f"{pct(s['gain_vs_baseline_mean'])} (de {pct(s['gain_vs_baseline_min'])} à "
+            f"{pct(s['gain_vs_baseline_max'])}). Couverture P10/P90 moyenne {pct(s['test_coverage_80_mean'])}. "
+            f"Le pli le plus faible (fin {worst['history_end']}, {worst['horizons_won']} horizons gagnés sur 16) "
+            "montre que l'avance sur la baseline varie selon la période.")
 
 
 def pct(value):
@@ -147,6 +165,7 @@ def sections(ev):
             f"{num(prev['interval_width'], 1)} pour l'ancien modèle : plus juste et plus étroite. Une couverture "
             "moyenne n'est pas une garantie série par série, et on ne somme pas des P90 quotidiens pour obtenir "
             "un P90 cumulé.",
+            backtest_paragraph(),
             "L'étape Processing d'évaluation recharge les boosters et recalcule WAPE, RMSLE, couverture et "
             "pinball loss sur ses propres features ; le seuil (WAPE moyen ≤ 0,45) n'approuve que si ce recalcul "
             "est complet. La publication du manifeste deployment/active.json est conditionnelle (IfMatch) : une "
