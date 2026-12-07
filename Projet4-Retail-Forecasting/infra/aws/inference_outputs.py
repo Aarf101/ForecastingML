@@ -53,7 +53,7 @@ def quality_report(frame, candidate):
             "accuracy_note": "Les ventes futures ne sont pas encore observées ; les métriques proviennent du test historique du modèle."}
 
 
-def finalize_candidate(s3, candidate):
+def finalize_candidate(s3, candidate, *, generate_ai_report=None):
     """Aucun résultat actif n'est changé tant que ces branches n'ont pas réussi."""
     from infra.athena.setup import _athena, refresh_snapshot
 
@@ -73,23 +73,57 @@ def finalize_candidate(s3, candidate):
                   Body=json.dumps(report).encode(), ContentType="application/json")
     result["quality_key"] = quality_key
     print(f"[quality] PASSED → {quality_key}", flush=True)
-    result["athena"] = refresh_snapshot(_athena(), result)
-    kpi_key = f"reports/runs/{result['run_id']}/athena.json"
-    s3.put_object(Bucket=SETTINGS.bucket, Key=kpi_key,
-                  Body=json.dumps(result["athena"]).encode(), ContentType="application/json")
-    result["kpi_key"] = kpi_key
-    print(f"[athena] KPI terminés → {kpi_key}", flush=True)
-    result["ai_report"] = {"status": "DISABLED"}
-    if SETTINGS.generate_ai_report:
+    # Créer le client avant les threads : pas de Session boto3 partagée à créer.
+    athena_client = _athena()
+
+    def athena_branch():
+        """Les KPI dépendent seulement du candidat déjà contrôlé."""
+        snapshot = refresh_snapshot(athena_client, candidate)
+        key = f"reports/runs/{result['run_id']}/athena.json"
+        s3.put_object(Bucket=SETTINGS.bucket, Key=key,
+                      Body=json.dumps(snapshot).encode(), ContentType="application/json")
+        print(f"[athena] KPI terminés → {key}", flush=True)
+        return {"athena": snapshot, "kpi_key": key}
+
+    def agent_branch():
+        """Le rapport utilise les prévisions et métriques, pas les résultats Athena."""
         from retail_forecast.agent.brief import generate_brief
+        from retail_forecast.agent.documents import load_documents
         frame.attrs["brief_metrics"] = result["metrics"]
-        text = generate_brief(frame, "sagemaker")
+        documents = load_documents(s3, SETTINGS.bucket)
+        frame.attrs["agent_documents"] = documents
+        documents_key = f"reports/runs/{result['run_id']}/documents.json"
+        s3.put_object(Bucket=SETTINGS.bucket, Key=documents_key,
+                      Body=json.dumps(documents, ensure_ascii=False).encode(), ContentType="application/json")
+        trace_key = f"reports/runs/{result['run_id']}/agent_trace.json"
+        try:
+            text = generate_brief(frame, "sagemaker")
+        finally:
+            # Garder les réponses invalides même lorsque la publication est bloquée.
+            s3.put_object(Bucket=SETTINGS.bucket, Key=trace_key,
+                          Body=json.dumps(frame.attrs.get("agent_trace", []), ensure_ascii=False).encode(),
+                          ContentType="application/json")
         key = f"reports/runs/{result['run_id']}/brief.md"
         s3.put_object(Bucket=SETTINGS.bucket, Key=key, Body=text.encode(),
                       ContentType="text/markdown; charset=utf-8")
-        result["ai_report"] = {"status": "GENERATED", "key": key,
+        ai_report = {"status": "GENERATED", "key": key,
+                               "trace_key": trace_key,
+                               "documents_key": documents_key,
                                "endpoint": SETTINGS.llm_endpoint}
         print(f"[brief] rapport terminé → {key}", flush=True)
+        return {"ai_report": ai_report}
+
+    report_enabled = SETTINGS.generate_ai_report if generate_ai_report is None else generate_ai_report
+    result["ai_report"] = {"status": "DISABLED"}
+    if report_enabled:
+        from concurrent.futures import ThreadPoolExecutor
+        # Toute erreur remonte après terminaison des branches ; aucune publication partielle.
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            jobs = [executor.submit(athena_branch), executor.submit(agent_branch)]
+            updates = [job.result() for job in jobs]
+        for update in updates:
+            result.update(update)
     else:
+        result.update(athena_branch())
         print("[brief] désactivé ; aucun appel LLM", flush=True)
     return result

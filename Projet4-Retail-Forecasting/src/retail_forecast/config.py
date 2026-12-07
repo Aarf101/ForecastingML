@@ -71,12 +71,18 @@ class Settings:
     pipeline_timeout_seconds: int = 14400
     lifecycle_max_runtime_seconds: int = 18000
     generate_ai_report: bool = False
+    processing_image_uri: str = ""
+    serving_image_uri: str = ""
+    alert_email: str = ""
 
     @classmethod
     def load(cls, env: dict[str, str] | None = None) -> "Settings":
         _load_dotenv()
         e = os.environ if env is None else env
         return cls(
+            processing_image_uri=e.get("PROCESSING_IMAGE_URI", ""),
+            serving_image_uri=e.get("SERVING_IMAGE_URI", ""),
+            alert_email=e.get("ALERT_EMAIL", "").strip(),
             training_max_runtime_seconds=int(e.get("TRAINING_MAX_RUNTIME_SECONDS", "10800")),
             pipeline_timeout_seconds=int(e.get("PIPELINE_TIMEOUT_SECONDS", "14400")),
             lifecycle_max_runtime_seconds=int(e.get("LIFECYCLE_MAX_RUNTIME_SECONDS", "18000")),

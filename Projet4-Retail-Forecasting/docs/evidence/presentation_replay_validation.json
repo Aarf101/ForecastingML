@@ -1,25 +1,47 @@
 {
+  "validated_on": "2026-12-07",
+  "notice": "SIMULATION : replay accéléré de résultats enregistrés, aucun job exécuté.",
   "replays": [
     {
       "mode": "training",
-      "execution_arn": "arn:aws:states:us-east-1:654654161593:execution:retail-presentation-replay-training:ddc0f910-0a0b-4f6d-94f2-b811d5411a69",
-      "duration_seconds": 0.045,
-      "source_execution": "arn:aws:states:us-east-1:654654161593:execution:retail-csv-training:a00687b9-b9f3-4c5e-8a7d-c72ccff2d89e",
+      "execution_arn": "arn:aws:states:us-east-1:<compte>:execution:retail-presentation-replay-training:ad36deea-ffd6-4ed7-ac3f-1474e395da52",
+      "status": "SUCCEEDED",
+      "duration_seconds": 0.056,
+      "source_execution": "arn:aws:states:us-east-1:<compte>:execution:retail-csv-training:full-history-cqr-20261205-1450",
+      "source_duration_seconds": 1436.6,
+      "output_flag_presentation_replay": true,
+      "output_names_source_execution": true,
       "historical_stage_inputs_identical": [
         "SelectTrainingRoute",
         "PrepareInput",
-        "ImportCSV",
         "ChooseIngestion",
+        "ImportCSV",
         "KafkaFirehoseDelivery",
         "GlueETL",
         "TrainEvaluateAndPublish"
-      ]
+      ],
+      "historical_stage_inputs_differing": [],
+      "historical_stage_outputs_identical": [
+        "SelectTrainingRoute",
+        "PrepareInput",
+        "ChooseIngestion",
+        "ImportCSV",
+        "KafkaFirehoseDelivery",
+        "GlueETL"
+      ],
+      "final_stage": "TrainEvaluateAndPublish",
+      "final_stage_output": "sortie enregistrée intacte sous recorded_output, plus presentation_replay, notice et source_execution_arn",
+      "final_stage_recorded_output_identical": true
     },
     {
       "mode": "inference",
-      "execution_arn": "arn:aws:states:us-east-1:654654161593:execution:retail-presentation-replay-inference:8dfd32b0-1a28-4c7b-9dde-5b6975305617",
-      "duration_seconds": 0.052,
-      "source_execution": "arn:aws:states:us-east-1:654654161593:execution:retail-csv-inference:3710fb89-5b0b-442a-a8cf-8b07c3f00da0",
+      "execution_arn": "arn:aws:states:us-east-1:<compte>:execution:retail-presentation-replay-inference:68ad7d86-e640-4e0d-9663-963de9e02f2f",
+      "status": "SUCCEEDED",
+      "duration_seconds": 0.062,
+      "source_execution": "arn:aws:states:us-east-1:<compte>:execution:retail-csv-inference:infer-v14-20261205-1515",
+      "source_duration_seconds": 779.3,
+      "output_flag_presentation_replay": true,
+      "output_names_source_execution": true,
       "historical_stage_inputs_identical": [
         "PrepareInput",
         "ChooseIngestion",
@@ -29,9 +51,22 @@
         "PrepareInferenceFeatures",
         "BatchInference",
         "FinalizeForecast"
-      ]
+      ],
+      "historical_stage_inputs_differing": [],
+      "historical_stage_outputs_identical": [
+        "PrepareInput",
+        "ChooseIngestion",
+        "ImportCSV",
+        "KafkaFirehoseDelivery",
+        "GlueETL",
+        "PrepareInferenceFeatures",
+        "BatchInference"
+      ],
+      "final_stage": "FinalizeForecast",
+      "final_stage_output": "sortie enregistrée intacte sous recorded_output, plus presentation_replay, notice et source_execution_arn",
+      "final_stage_recorded_output_identical": true
     }
   ],
   "active_manifest_unchanged": true,
-  "active_manifest_sha256": "28e8b97a77e8e6bf7c8ac367ec8a0243c538d831ae077a0d270527e8815b1362"
+  "active_manifest_sha256": "26b06139549f609f7d2b7a1004ac9388d3dae514c0616ea7e71c2a7403328816"
 }

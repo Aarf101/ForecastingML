@@ -1,6 +1,7 @@
 """Connexion CSV réel : isolation, orchestration et calendrier sans simulation."""
 
 import ast
+import json
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock
@@ -17,31 +18,34 @@ from retail_forecast.train.profiles import REAL_PROFILE, profile_params, target_
 def test_csv_workflow_imports_isolated_history_without_streaming(mode):
     graph = workflows.csv_definition(mode, 's3://test/bundle', 's3://test/bootstrap')
     states = graph['States']
-    assert graph['StartAt'] == 'CheckSource'
+    # L'entraînement peut reprendre un Pipeline terminé avant toute relecture CSV.
+    assert graph['StartAt'] == ('CheckCompletedResume' if mode == 'training' else 'CheckSource')
+    if mode == 'training':
+        assert states['CheckCompletedResume']['Default'] == 'CheckSource'
     assert states['CheckSource']['Default'] == 'InvalidSource'
-    load = states['ImportCSV']['Parameters']
+    assert states['CheckStreaming']['Default'] == 'ImportAndETL'
+    # Sans EC2, la demande streaming échoue explicitement au lieu d'ignorer Kafka.
+    assert states['CheckStreaming']['Choices'][0]['Next'] == 'StreamingNotConfigured'
+    load = states['ImportAndETL']['Parameters']
     assert load['JobName'] == 'retail-load-dataset'
     assert '--LIMIT' not in load['Arguments']
     assert load['Arguments']['--SOURCE.$'] == '$.request.source'
-    etl = states['RunETL']['Parameters']['Arguments']
-    assert load['Arguments']['--TARGET.$'] == etl['--HISTORY_SOURCE.$']
-    assert etl['--SALES_SOURCE'] == '__NONE__'
-    assert f'real/{mode}/' in etl['--TARGET.$']
-    assert '$$.Execution.Name' in etl['--TARGET.$']
+    curated = load['Arguments']['--CURATED_TARGET.$']
+    assert f'real/{mode}/' in curated and '$$.Execution.Name' in curated
     lifecycle = states['Lifecycle'] if mode == 'training' else states['PrepareInferenceFeatures']
     env = lifecycle['Parameters']['Environment']
-    assert env['CURATED_PREFIX.$'] == etl['--TARGET.$']
+    assert env['CURATED_PREFIX.$'] == curated
     assert env['MODEL_PROFILE'] == REAL_PROFILE
-    assert states['RunETL']['Next'] == ('Lifecycle' if mode == 'training' else 'PrepareInferenceFeatures')
+    assert states['ImportAndETL']['Next'] == ('Lifecycle' if mode == 'training' else 'PrepareInferenceFeatures')
     if mode == 'training':
         assert lifecycle['Parameters']['AppSpecification']['ContainerArguments'] == [mode]
     else:
         assert 'daily-delta' in load['Arguments']['--TARGET.$']
-        assert etl['--BASE_ACTIVE'] == 'true'
+        assert load['Arguments']['--BASE_ACTIVE'] == 'true'
         assert states['PrepareInferenceFeatures']['Next'] == 'BatchInference'
         assert states['PrepareInferenceFeatures']['ResultPath'] is None
         assert states['BatchInference']['End'] is True
-    assert states['ImportCSV']['ResultPath'] is None
+    assert states['ImportAndETL']['ResultPath'] is None
 
 
 def test_real_profile_uses_median_without_synthetic_holidays():
@@ -187,6 +191,58 @@ def test_batch_default_history_follows_active_real_dataset(monkeypatch):
 
 @pytest.mark.parametrize("with_streaming", [False, True, "reuse"])
 def test_workflow_deployment_includes_csv_importer_and_both_csv_machines(monkeypatch, with_streaming):
+    clients, sfn, events, loader, provision, bootstrap, ec2 = _deploy_mocks(monkeypatch)
+    workflows.deploy(with_streaming=with_streaming is True,
+                     streaming_instance_id="i-streaming" if with_streaming == "reuse" else None)
+    assert provision.call_count == int(with_streaming is True)
+    assert bootstrap.call_count == int(with_streaming is True)
+    ec2.start_instances.assert_not_called()
+    loader.assert_called_once()
+    arns = [call.kwargs['stateMachineArn'] for call in sfn.update_state_machine.call_args_list]
+    # 2 parcours historiques + 2 parents CSV + enfants (entrée, publication ou
+    # finalisation, et livraison Kafka/Firehose lorsqu'une EC2 est connectée).
+    assert len(arns) == (10 if with_streaming else 7)
+    assert any(arn.endswith(':retail-csv-training') for arn in arns)
+    assert any(arn.endswith(':retail-csv-inference') for arn in arns)
+    assert all(call.kwargs['State'] == 'DISABLED' for call in events.put_rule.call_args_list)
+    parents = [call for call in sfn.update_state_machine.call_args_list
+               if call.kwargs['stateMachineArn'].rsplit(':', 1)[1] in {'retail-csv-training', 'retail-csv-inference'}]
+    assert all(call.kwargs['loggingConfiguration']['level'] == 'ERROR' for call in parents)
+    alarms = {call.kwargs['AlarmName'] for call in clients['cloudwatch'].put_metric_alarm.call_args_list}
+    assert alarms == {'retail-csv-training-failed', 'retail-csv-inference-failed'}
+    # Sans source mensuelle, la règle mensuelle ne vise plus l'ancien parcours.
+    events.remove_targets.assert_any_call(Rule='retail-training', Ids=['retail-training'])
+
+
+def test_monthly_schedule_targets_csv_training(monkeypatch):
+    clients, sfn, events, *_ = _deploy_mocks(monkeypatch)
+    source = 's3://test/uploads/train.csv'
+    workflows.deploy(monthly_source=source, monthly_mapping='store_nbr=store_id')
+    monthly = [call.kwargs for call in events.put_targets.call_args_list if call.kwargs['Rule'] == 'retail-training']
+    target = monthly[-1]['Targets'][0]
+    assert target['Arn'].endswith(':retail-csv-training')
+    assert json.loads(target['Input']) == {'source': source, 'mapping': 'store_nbr=store_id',
+                                           'constants': '__NONE__', 'streaming': False}
+    with pytest.raises(ValueError):
+        workflows.deploy(monthly_source='s3://other/train.csv')
+
+
+def test_deployment_survives_lab_refusing_workflow_logs(monkeypatch):
+    from botocore.exceptions import ClientError
+    clients, sfn, *_ = _deploy_mocks(monkeypatch)
+    denied = ClientError({'Error': {'Code': 'AccessDeniedException', 'Message': 'no'}}, 'UpdateStateMachine')
+    calls = []
+    def update(**kwargs):
+        calls.append(kwargs)
+        if 'loggingConfiguration' in kwargs:
+            raise denied
+    sfn.update_state_machine.side_effect = update
+    workflows.deploy()
+    parents = [c for c in calls if c['stateMachineArn'].endswith((':retail-csv-training', ':retail-csv-inference'))]
+    assert [('loggingConfiguration' in c) for c in parents] == [True, False, True, False]
+
+
+def _deploy_mocks(monkeypatch):
     from types import SimpleNamespace
     from infra.aws import glue_jobs
     import boto3
@@ -196,7 +252,8 @@ def test_workflow_deployment_includes_csv_importer_and_both_csv_machines(monkeyp
     events.put_targets.return_value = {'FailedEntryCount': 0}
     events.list_targets_by_rule.return_value = {'Targets': []}
     events.remove_targets.return_value = {'FailedEntryCount': 0}
-    clients = {'stepfunctions': sfn, 'events': events, 'sts': Mock(), 'glue': Mock()}
+    clients = {'stepfunctions': sfn, 'events': events, 'sts': Mock(), 'glue': Mock(),
+               'logs': Mock(), 'cloudwatch': Mock()}
     clients['sts'].get_caller_identity.return_value = {'Account': '123456789012'}
     monkeypatch.setattr(boto3, 'client', lambda name, **kw: clients[name])
     monkeypatch.setattr(glue_jobs, 'deploy_glue_job', Mock())
@@ -216,17 +273,7 @@ def test_workflow_deployment_includes_csv_importer_and_both_csv_machines(monkeyp
     ec2.describe_instances.return_value = {"Reservations": [{"Instances": [{
         "State": {"Name": "stopped"}, "Tags": [{"Key": "Name", "Value": "retail-kafka"}]}]}]}
     monkeypatch.setattr(ec2_kafka, "_ec2", lambda: ec2)
-    workflows.deploy(with_streaming=with_streaming is True,
-                     streaming_instance_id="i-streaming" if with_streaming == "reuse" else None)
-    assert provision.call_count == int(with_streaming is True)
-    assert bootstrap.call_count == int(with_streaming is True)
-    ec2.start_instances.assert_not_called()
-    loader.assert_called_once()
-    arns = [call.kwargs['stateMachineArn'] for call in sfn.update_state_machine.call_args_list]
-    assert len(arns) == 4
-    assert any(arn.endswith(':retail-csv-training') for arn in arns)
-    assert any(arn.endswith(':retail-csv-inference') for arn in arns)
-    assert all(call.kwargs['State'] == 'DISABLED' for call in events.put_rule.call_args_list)
+    return clients, sfn, events, loader, provision, bootstrap, ec2
 
 
 def test_dashboard_never_substitutes_local_history_for_failed_real_snapshot():
@@ -249,3 +296,16 @@ def test_dashboard_never_substitutes_local_history_for_failed_real_snapshot():
         namespace['load_history']('real/training/one/curated/sales/')
     ui.warning.assert_not_called()
     ui.error.assert_called_once()
+
+
+def test_failure_alarms_notify_alert_email_through_sns(monkeypatch):
+    clients, *_ = _deploy_mocks(monkeypatch)
+    monkeypatch.setattr(workflows, 'SETTINGS', replace(workflows.SETTINGS, alert_email='ops@example.com'))
+    sns = clients['sns'] = Mock()
+    sns.create_topic.return_value = {'TopicArn': 'arn:aws:sns:us-east-1:123456789012:retail-workflow-alerts'}
+    sns.list_subscriptions_by_topic.return_value = {'Subscriptions': []}
+    workflows.deploy()
+    sns.subscribe.assert_called_once_with(TopicArn=sns.create_topic.return_value['TopicArn'],
+                                          Protocol='email', Endpoint='ops@example.com')
+    actions = [call.kwargs['AlarmActions'] for call in clients['cloudwatch'].put_metric_alarm.call_args_list]
+    assert actions == [[sns.create_topic.return_value['TopicArn']]] * 2

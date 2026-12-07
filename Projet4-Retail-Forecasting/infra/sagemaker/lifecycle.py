@@ -12,13 +12,14 @@ from botocore.exceptions import ClientError
 
 from retail_forecast.config import SETTINGS
 from retail_forecast.ingest.storage import s3_client
+from infra.sagemaker.serving import select_image
 
 ACTIVE_KEY = "deployment/active.json"
 HORIZONS = list(range(1, 17))
 logger = logging.getLogger(__name__)
 
 
-def wait_pipeline(sm, execution_arn, *, timeout=None, poll=20):
+def wait_pipeline(sm, execution_arn, *, timeout=None, poll=5):
     """Attend son exécution et demande son arrêt si le pilote échoue."""
     timeout = SETTINGS.pipeline_timeout_seconds if timeout is None else timeout
     deadline = time.monotonic() + timeout
@@ -88,7 +89,8 @@ def run_forecast(sm, s3, package_arn, run_id, *, curated_prefix=None):
     if metadata.get("quantiles"):
         rows["return_quantiles"] = True
     name = f"retail-transform-{run_id}"
-    batch.ensure_model(sm, name, container["Image"], container["ModelDataUrl"])
+    image = select_image(s3, container['Image'], container['ModelDataUrl'])
+    batch.ensure_model(sm, name, image, container["ModelDataUrl"])
     uri = batch.upload_rows(s3, rows, metadata["features"],
                             input_key=f"inference/input/{name}/features.jsonl")
     batch.run_transform(sm, name, name, uri)
@@ -101,14 +103,14 @@ def run_forecast(sm, s3, package_arn, run_id, *, curated_prefix=None):
             metrics[field] = sum(m[field] for m in metadata["metrics"].values()) / len(metadata["metrics"])
     return {"history_rows": len(sales), "origin_date": sales["date"].max().strftime("%Y-%m-%d"),
             "curated_prefix": prefix, "metrics": metrics, "model_package_arn": package_arn, "forecast_key": key, "run_id": run_id,
-            "model_data_url": container["ModelDataUrl"], "target": "observed_sales",
+            "model_data_url": container["ModelDataUrl"], "serving_image": image, "target": "observed_sales",
             "point_statistic": metadata.get("point_statistic", "mean"),
             "feature_profile": metadata.get("feature_profile", "legacy_l2"),
             "active_series": len(current[["store_id", "item_id"]].drop_duplicates()),
             "historical_series": len(sales[["store_id", "item_id"]].drop_duplicates())}
 
 
-def prepare_inference(context_key, *, curated_prefix=None):
+def prepare_inference(context_key, *, curated_prefix=None, transform_name=None):
     """Prépare les features d'un delta quotidien sans lancer de prédiction.
 
     Le contexte S3 lie explicitement le modèle actif, le snapshot curated issu
@@ -167,12 +169,21 @@ def prepare_inference(context_key, *, curated_prefix=None):
         "point_statistic": metadata.get("point_statistic", "mean"),
         "feature_profile": metadata.get("feature_profile", "legacy_l2"),
     }
+    image = select_image(s3, container['Image'], container['ModelDataUrl'])
+    context['model_image'] = image
+    if transform_name:
+        import re
+        if not re.fullmatch(r'retail-transform-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}', transform_name):
+            raise ValueError('nom du transform direct invalide')
+        batch.ensure_model(sm, transform_name, image, container['ModelDataUrl'])
+        context['transform_name'] = transform_name
+        context['run_id'] = transform_name.removeprefix('retail-transform-').replace('-', '')
     s3.put_object(Bucket=SETTINGS.bucket, Key=context_key,
                   Body=json.dumps(context).encode(), ContentType="application/json")
     return context
 
 
-def forecast_prepared(context_key):
+def forecast_prepared(context_key, *, completed_transform=False, publish_result=True, generate_ai_report=None):
     """Exécute Batch Transform à partir des features préparées et publie le lot."""
     from infra.sagemaker import batch_transform as batch
     from infra.sagemaker.launch import _sm_client
@@ -192,11 +203,20 @@ def forecast_prepared(context_key):
         raise ValueError("aucune feature préparée pour Batch Transform")
     rows["date"] = pd.to_datetime(rows["date"])
     rows["target_date"] = pd.to_datetime(rows["target_date"])
-    run_id = uuid.uuid4().hex
-    name = f"retail-transform-{run_id}"
-    batch.ensure_model(sm, name, context["model_image"], context["model_data_url"])
     input_uri = f"s3://{SETTINGS.bucket}/{context['input_key']}"
-    batch.run_transform(sm, name, name, input_uri)
+    if completed_transform:
+        name, run_id = context['transform_name'], context['run_id']
+        job = sm.describe_transform_job(TransformJobName=name)
+        if (job['TransformJobStatus'] != 'Completed' or job['ModelName'] != name
+                or job['TransformInput']['DataSource']['S3DataSource']['S3Uri'] != input_uri
+                or job['TransformOutput']['S3OutputPath'].rstrip('/') !=
+                   f's3://{SETTINGS.bucket}/{batch.OUTPUT_PREFIX}/{name}'):
+            raise ValueError('le transform terminé ne correspond pas au contexte préparé')
+    else:
+        run_id = uuid.uuid4().hex
+        name = f"retail-transform-{run_id}"
+        batch.ensure_model(sm, name, context["model_image"], context["model_data_url"])
+        batch.run_transform(sm, name, name, input_uri)
     forecast_key = f"forecast/runs/{run_id}/forecast.parquet"
     batch.collect_output(s3, rows, context["model_package_version"], name, forecast_key=forecast_key)
     metrics = {key: sum(m[key] for m in context["metrics"].values()) / len(context["metrics"])
@@ -207,27 +227,34 @@ def forecast_prepared(context_key):
     candidate = {**{key: context[key] for key in [
         "history_rows", "origin_date", "curated_prefix", "model_package_arn", "model_data_url",
         "target", "point_statistic", "feature_profile", "active_series", "historical_series"]},
-        "metrics": metrics, "forecast_key": forecast_key, "run_id": run_id}
+        "metrics": metrics, "forecast_key": forecast_key, "run_id": run_id,
+        "serving_image": context['model_image']}
     from infra.aws.inference_outputs import finalize_candidate
-    candidate = finalize_candidate(s3, candidate)
+    options = {} if generate_ai_report is None else {'generate_ai_report': generate_ai_report}
+    candidate = finalize_candidate(s3, candidate, **options)
     prior = {k: v for k, v in active.items() if k != "previous"}
-    publish(s3, candidate, prior, etag)
+    if publish_result:
+        publish(s3, candidate, prior, etag)
     return candidate
 
 
-def run(mode, evaluated_execution=None):
+def run(mode, evaluated_execution=None, completed_execution=None):
     """Le mensuel entraîne ; le quotidien utilise exclusivement le modèle actif."""
     from infra.sagemaker.launch import _sm_client
 
     sm, s3 = _sm_client(), s3_client()
     previous, etag = read_active(s3, optional=mode == "training")
     run_id = uuid.uuid4().hex
+    recovered_prefix = None
     if mode == "training":
         from infra.sagemaker.pipeline import build_pipeline
 
         from infra.sagemaker.register import ensure_group
         ensure_group(sm)
-        if evaluated_execution:
+        if completed_execution:
+            from infra.sagemaker.recovery import completed_training
+            package_arn, recovered_prefix = completed_training(sm, s3, completed_execution)
+        elif evaluated_execution:
             from infra.sagemaker.recovery import recover_registration
             package_arn = recover_registration(sm, s3, evaluated_execution)
         else:
@@ -262,7 +289,7 @@ def run(mode, evaluated_execution=None):
         forecast_prepared(context_key)
         return
     # Une importation explicite utilise son instantané ; sinon reprendre celui du manifeste.
-    prefix = SETTINGS.curated_prefix
+    prefix = recovered_prefix or SETTINGS.curated_prefix
     if mode != "training" and prefix == "curated/sales/" and previous.get("curated_prefix"):
         prefix = previous["curated_prefix"]
     if prefix == "curated/sales/":
@@ -281,10 +308,13 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=["training", "inference"])
     parser.add_argument("--evaluated-execution", default=None)
+    parser.add_argument("--completed-execution", default=None)
     args = parser.parse_args(argv)
     if args.evaluated_execution and args.mode != "training":
         parser.error("la reprise concerne uniquement le workflow training")
-    run(args.mode, args.evaluated_execution)
+    if args.completed_execution and (args.mode != 'training' or args.evaluated_execution):
+        parser.error('--completed-execution exige training, sans --evaluated-execution')
+    run(args.mode, args.evaluated_execution, args.completed_execution)
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import tarfile
+import re
 from pathlib import Path
 
 from retail_forecast.config import ROOT, SETTINGS
@@ -19,6 +20,13 @@ PROGRAM = "train_entry.py"
 SOURCEDIR_KEY = "code/sourcedir.tar.gz"
 INSTANCE = "ml.m5.large"  # 2 vCPU / 8 Go — le moins cher qui suffit
 MAX_RUNTIME = SETTINGS.training_max_runtime_seconds  # 3 h par défaut pour le catalogue Favorita
+
+
+def immutable_image(uri):
+    """Refuse les tags mutables pour les images préparées validées."""
+    if not re.fullmatch(r'[a-zA-Z0-9./:_-]+@sha256:[0-9a-f]{64}', uri):
+        raise ValueError('image préparée : digest sha256 immuable requis')
+    return uri
 
 
 def _sm_client():

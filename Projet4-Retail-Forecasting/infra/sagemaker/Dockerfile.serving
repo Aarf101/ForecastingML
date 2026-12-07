@@ -1,0 +1,11 @@
+# Reconstitué depuis l'historique de l'image ECR retail-serving active (2 décembre).
+# Image SageMaker scikit-learn + dépendances gelées ; aucun accès PyPI au démarrage.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+USER root
+COPY runtime-lock.txt /opt/retail/runtime-lock.txt
+COPY requirements.txt /opt/retail/requirements.txt
+RUN python3 -m pip install --break-system-packages --no-deps --no-cache-dir -r /opt/retail/runtime-lock.txt \
+    && python3 -m pip install --break-system-packages --no-index -r /opt/retail/requirements.txt
+RUN python3 -c "import importlib.metadata as m, subprocess, sys; subprocess.run([sys.executable, '-m', 'pip', 'download', '--no-deps', '--dest', '/opt/retail/wheels', *[name + '==' + m.version(name) for name in ('setuptools', 'wheel', 'packaging')]], check=True)"
+ENV PIP_NO_INDEX=1 PIP_FIND_LINKS=/opt/retail/wheels PIP_DISABLE_PIP_VERSION_CHECK=1

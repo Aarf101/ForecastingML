@@ -279,7 +279,7 @@ anciens jeux synthétiques et ne décrivent pas la précision d'un CSV réel.
 Les lanceurs de ces expériences terminées ont été retirés du code de déploiement.
 
 - [Rapport final historique](docs/rapport_final.md), `output/pdf/rapport_final.pdf`.
-- `docs/slides.pptx`, [script oral](docs/soutenance_10min.md), [vidéo](docs/video.md).
+- `output/pdf/slides.pdf` (LaTeX, `make slides`), [script oral](docs/soutenance_10min.md), [vidéo v14](docs/video.md) `output/video/demo_projet4.mp4` ; ancienne vidéo v7 sous `output/video/archive/`.
 - [Migration médiane](docs/median_production.md), [comparaison Chronos](docs/chronos_full_validation.md).
 - `docs/evidence/` et `reports/` : preuves et résultats conservés.
 

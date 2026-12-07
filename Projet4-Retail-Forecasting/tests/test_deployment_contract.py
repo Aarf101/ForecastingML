@@ -170,3 +170,36 @@ def test_invoke_checks_deployed_model_before_runtime(sm, monkeypatch, mismatch):
         metadata.assert_called_once_with(deploy.s3_client(), 's3://test/model')
     sm.create_model.assert_not_called()
     sm.create_endpoint.assert_not_called()
+
+
+def test_invoke_retries_once_after_cold_start_model_error(monkeypatch):
+    import io
+    import json as _json
+    from botocore.exceptions import ClientError
+
+    calls = []
+
+    class Runtime:
+        def invoke_endpoint(self, **kwargs):
+            calls.append(kwargs)
+            if len(calls) == 1:
+                raise ClientError({"Error": {"Code": "ModelError", "Message": "502"}}, "InvokeEndpoint")
+            return {"Body": io.BytesIO(_json.dumps([1.5]).encode())}
+
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    assert deploy._invoke("{}", Runtime()) == [1.5] and len(calls) == 2
+
+
+def test_invoke_does_not_retry_other_errors(monkeypatch):
+    from botocore.exceptions import ClientError
+
+    class Runtime:
+        calls = 0
+
+        def invoke_endpoint(self, **kwargs):
+            Runtime.calls += 1
+            raise ClientError({"Error": {"Code": "ValidationException", "Message": "absent"}}, "InvokeEndpoint")
+
+    with pytest.raises(ClientError):
+        deploy._invoke("{}", Runtime())
+    assert Runtime.calls == 1

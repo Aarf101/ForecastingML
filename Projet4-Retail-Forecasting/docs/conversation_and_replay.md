@@ -87,9 +87,14 @@ ceux de la capture. Montrer l'indicateur presentation_replay et l'exécution ré
 source à l'oral. Les .evidence.json permettent de consulter les entrées/sorties
 originales, sans les présenter comme un nouveau calcul.
 
-Les deux copies ont été validées dans AWS : 0,045 s pour l'entraînement et 0,052 s
-pour l'inférence, avec les mêmes entrées par état que les exécutions sources. Le
-manifeste actif n'a pas été modifié. Voir docs/evidence/presentation_replay_validation.json.
+Les deux copies, capturées depuis les exécutions réelles v14 du 5 décembre
+(entraînement full-history-cqr-20261205-1450, 23 min 57 s ; inférence streaming
+infer-v14-20261205-1515, 13 min), ont été revalidées dans AWS le 7 décembre :
+0,056 s pour l'entraînement et 0,062 s pour l'inférence. Chaque état reçoit la même
+entrée et rend la même sortie que l'exécution source ; le dernier état place la
+sortie enregistrée intacte sous recorded_output et ajoute presentation_replay,
+notice et source_execution_arn. Le manifeste actif n'a pas été modifié. Voir
+docs/evidence/presentation_replay_validation.json.
 
 La conversation a aussi été validée sur le LLM AWS : une question et un suivi,
 avec mémoire de session et réponses factuelles bornées. Voir

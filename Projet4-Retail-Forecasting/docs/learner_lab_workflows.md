@@ -7,8 +7,12 @@ deux parcours Kafka/Firehose. Les horaires sont désactivés au déploiement.
 ## Parcours CSV réel depuis la console (30 novembre)
 
 Le déploiement `make aws-workflows-up` installe aussi `retail-load-dataset`,
-`retail-csv-training` et `retail-csv-inference`. Ces nouveaux workflows sont
-manuels, sans horaire EventBridge. Leur entrée minimale est :
+`retail-csv-training` et `retail-csv-inference`. Chaque parent délègue à des
+sous-workflows synchrones visibles dans la console : `-input` (validation),
+`-kafka-firehose` (replay, si une EC2 est connectée), `-training-publication`
+(entraînement) ou `-finalization` (qualité, Athena, rapport puis publication).
+Ils se lancent manuellement ; les horaires EventBridge restent désactivés.
+Leur entrée minimale est :
 
 ```json
 {"source": "s3://VOTRE_BUCKET/uploads/ventes.csv"}
@@ -143,7 +147,14 @@ Les erreurs d'une branche requise empêchent le changement de `active.json`.
 
 La règle quotidienne peut être configurée sur `retail-csv-inference` avec
 `--daily-source`, `--daily-mapping` et `--daily-streaming` (voir README). Elle reste
-désactivée. Le CSV doit être actualisé par l'utilisateur ; l'orchestration ne peut
+désactivée. La règle mensuelle `retail-training` se configure de même sur
+`retail-csv-training` avec `--monthly-source` et `--monthly-mapping` ; sans source,
+elle reste sans cible. Les erreurs des parents sont journalisées dans CloudWatch
+Logs (`/aws/vendedlogs/states/retail-csv-workflows`) et une alarme
+`retail-csv-<mode>-failed` passe en ALARM dès qu'une exécution échoue.
+Les tâches Glue, SageMaker et sous-workflows retentent jusqu'à 3 fois les
+erreurs d'API passagères (quota, limitation), jamais un job démarré puis en échec.
+Le CSV doit être actualisé par l'utilisateur ; l'orchestration ne peut
 inventer de nouvelles ventes. Les limites 3 h/4 h/5 h des nouveaux jobs sont
 indépendantes des limites par défaut du service AWS.
 

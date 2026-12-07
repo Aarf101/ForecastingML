@@ -213,3 +213,50 @@ def test_digit_suppression_requires_verified_model_identity(monkeypatch,model_id
         assert bool(tokens)==expected
     finally:
         brief._report_digit_tokens.cache_clear()
+
+
+def test_plan_prompt_lists_only_allowed_tools_and_maps_echoed_description(forecast):
+    # Réponse observée avec Qwen2.5-0.5B : la description recopiée au lieu du nom.
+    replies = iter(['Forecast volumes.', 'historical model evaluation', 'Vérifier les stocks.'])
+    prompts = []
+    def model(prompt):
+        prompts.append(prompt)
+        return next(replies)
+    result = run_agent(forecast, model, max_steps=3)
+    assert 'SageMaker model predictions' not in prompts[0]
+    assert [s['tool'] for s in result['trace'] if 'tool' in s] == ['summary', 'quality']
+    assert result['status'] == 'COMPLETED'
+
+
+def test_forecast_tool_prefers_live_endpoint_and_falls_back_to_batch(forecast):
+    from retail_forecast.agent.analyst import _tools
+
+    store, item = str(forecast.store_id.iloc[0]), str(forecast.item_id.iloc[0])
+    forecast.attrs["live_forecast"] = lambda s, i: [{"horizon": 1, "forecast_units": 3.0, "p10": 1.0, "p90": 5.0}]
+    live = _tools(forecast)["forecast"].invoke({"store_id": store, "item_id": item})
+    assert live["source"] == "endpoint" and live["by_horizon"][0]["forecast_units"] == 3.0
+
+    def broken(s, i):
+        raise RuntimeError("endpoint arrêté")
+    forecast.attrs["live_forecast"] = broken
+    batch = _tools(forecast)["forecast"].invoke({"store_id": store, "item_id": item})
+    assert batch["source"] == "batch_transform" and batch["by_horizon"]
+    assert "endpoint arrêté" in forecast.attrs["live_forecast_error"]
+
+
+def test_incomplete_forecast_call_uses_a_series_already_observed(forecast):
+    # Réponse observée avec Qwen2.5-0.5B sur le lab : « forecast=PRODUCE », sans magasin.
+    calls = []
+    forecast.attrs["live_forecast"] = lambda s, i: calls.append((s, i)) or [
+        {"horizon": 1, "forecast_units": 3.0, "p10": 1.0, "p90": 5.0}]
+    item = str(forecast.item_id.iloc[-1])
+    replies = iter(["series", f"forecast={item}", "quality", "summary", "Vérifier les stocks."])
+    result = run_agent(forecast, lambda prompt: next(replies), max_steps=5)
+    step = next(s for s in result["trace"] if s.get("tool") == "forecast")
+    assert step["arguments"]["item_id"] == item and calls == [(step["arguments"]["store_id"], item)]
+
+
+def test_forecast_without_any_observed_series_is_still_rejected(forecast):
+    result = run_agent(forecast, sequence([{"tool": "forecast", "arguments": {}},
+        {"tool": "summary", "arguments": {}}, {"tool": "quality", "arguments": {}}, final()]))
+    assert "forecast exige store_id et item_id" in result["trace"][0]["error"]

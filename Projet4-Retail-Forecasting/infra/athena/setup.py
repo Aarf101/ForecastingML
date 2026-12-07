@@ -146,12 +146,25 @@ def refresh_snapshot(client, candidate):
             f"s3://{SETTINGS.bucket}/forecast/runs/", f"s3://{SETTINGS.bucket}/forecast/runs/{run_id}/")]
     query_ids = []
     output = f"athena-results/runs/{run_id}/"
-    for index, sql in enumerate(statements):
-        run_query(client, sql, f"snapshot DDL {index}", output_prefix=output, query_ids=query_ids)
-    results = {}
-    for name, sql in KPI.items():
+    run_query(client, statements[0], "snapshot DDL 0", output_prefix=output, query_ids=query_ids)
+
+    def branch(index, name, sql):
+        """Chaque KPI attend sa propre table, sans attendre l'autre branche."""
+        own_ids = []
+        run_query(client, statements[index], f"snapshot DDL {index}", output_prefix=output, query_ids=own_ids)
         sql = sql.replace(f"{DATABASE}.curated_sales", history).replace(f"{DATABASE}.forecast_active", forecast)
-        results[name] = run_query(client, sql, name, output_prefix=output, query_ids=query_ids)
+        rows = run_query(client, sql, name, output_prefix=output, query_ids=own_ids)
+        return name, rows, own_ids
+
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        jobs = [executor.submit(branch, index, name, sql)
+                for index, (name, sql) in enumerate(KPI.items(), 1)]
+        completed = [job.result() for job in jobs]
+    results = {}
+    for name, rows, own_ids in completed:
+        results[name] = rows
+        query_ids.extend(own_ids)
     return {"history_table": history, "forecast_table": forecast,
             "query_ids": query_ids, "output_prefix": output, "results": results}
 

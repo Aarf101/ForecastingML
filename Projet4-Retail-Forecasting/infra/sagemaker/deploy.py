@@ -172,22 +172,79 @@ def sample_rows():
     return selection[["store_id", "item_id", "horizon", *features]]
 
 
+def _invoke(body: str, runtime=None) -> list:
+    """Invoque l'endpoint ; une seule relance si le démarrage à froid renvoie une erreur modèle."""
+    import time
+    runtime = runtime or _runtime()
+    for attempt in (1, 2):
+        try:
+            response = runtime.invoke_endpoint(EndpointName=ENDPOINT, ContentType="application/json",
+                                               Accept="application/json", Body=body)
+            return json.loads(response["Body"].read())
+        except ClientError as exc:
+            if attempt == 2 or exc.response.get("Error", {}).get("Code") != "ModelError":
+                raise
+            print("[deploy] démarrage à froid (erreur modèle) : nouvelle tentative dans 20 s")
+            time.sleep(20)
+
+
 def invoke() -> int:
     """Envoie une requête réelle à l'endpoint et affiche les prévisions."""
     rows = sample_rows()
     body = "\n".join(json.dumps(row, default=float) for row in rows.to_dict("records"))
-    response = _runtime().invoke_endpoint(
-        EndpointName=ENDPOINT,
-        ContentType="application/json",
-        Accept="application/json",
-        Body=body,
-    )
-    predictions = json.loads(response["Body"].read())
+    predictions = _invoke(body)
     premiere = rows.iloc[0]
     print(f"[deploy] série {premiere['store_id']} / {premiere['item_id']}")
     for row, pred in zip(rows.to_dict("records"), predictions, strict=False):
         print(f"  J+{int(row['horizon']):<3} -> {float(pred):8.2f} unités")
     return 0
+
+
+def live_forecaster():
+    """Renvoie une fonction (magasin, article) -> P10/P50/P90 servis par l'endpoint.
+
+    ``None`` si l'endpoint n'est pas InService ou ne sert pas le modèle actif :
+    l'agent retombe alors sur le lot Batch Transform. Les features sont
+    construites une seule fois, depuis le préfixe curated du manifeste actif.
+    """
+    try:
+        rows = _all_rows()
+    except (ClientError, ValueError) as exc:
+        print(f"[deploy] endpoint indisponible pour l'agent : {exc}")
+        return None
+    runtime = _runtime()
+
+    def predict(store_id: str, item_id: str) -> list[dict]:
+        selected = rows[(rows["store_id"].astype(str) == store_id)
+                        & (rows["item_id"].astype(str) == item_id)]
+        if selected.empty:
+            return []
+        body = "\n".join(json.dumps({**row, "return_quantiles": True}, default=float)
+                         for row in selected.to_dict("records"))
+        predictions = _invoke(body, runtime)
+        return [{"horizon": int(row["horizon"]), **pred}
+                for row, pred in zip(selected.to_dict("records"), predictions, strict=True)]
+
+    return predict
+
+
+def _all_rows():
+    """Lignes de features de toutes les séries, après contrôle de l'endpoint."""
+    sm = _sm()
+    model_url, image, _version = approved_model(sm)
+    desc = sm.describe_endpoint(EndpointName=ENDPOINT)
+    _validate_endpoint(desc)
+    if desc["EndpointStatus"] != "InService":
+        raise ValueError("endpoint indisponible pour une invocation")
+    container = sm.describe_model(ModelName=MODEL_NAME)["PrimaryContainer"]
+    if container.get("ModelDataUrl") != model_url or container.get("Image") != image:
+        raise ValueError("endpoint différent du modèle actif validé")
+    s3 = s3_client()
+    metadata = model_metadata(s3, model_url)
+    features = metadata["features"]
+    rows = build_inference_rows(read_curated(s3), features, metadata["horizons"],
+                                levels=metadata.get("categorical_levels"))
+    return rows[["store_id", "item_id", "horizon", *features]]
 
 
 def status() -> int:

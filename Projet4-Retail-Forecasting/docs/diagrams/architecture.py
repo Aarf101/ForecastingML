@@ -72,21 +72,21 @@ def arr(p1, p2, style='-', lw=1.15, label=None, lpos=0.5, ldx=0.0, ldy=0.11,
 ax.text(0.18, 6.20, 'Projet 4 — Retail ML Forecasting : architecture AWS',
         fontsize=12.6, family=F, weight='bold', color='#0d2b45', va='center')
 ax.text(0.18, 5.96,
-        'Ventes observées (données synthétiques)   ·   SageMaker + Kafka EC2 + brief LLM   ·   binôme, soutenance 10 min',
+        'Ventes réelles Favorita (Kaggle) · magasin 1 × 33 familles   ·   SageMaker + Kafka EC2 + agent LangGraph   ·   soutenance 10 min',
         fontsize=7.9, family=F, color='#5a6b7b', va='center')
 
 # ---------------- stage headers ----------------
 for x, t, k in [(COL[0], '① SOURCES', 'src'), (COL[1], '② INGESTION', 'ing'),
                 (COL[2], '③ LAKE & ETL', 'lake'), (COL[3], '④ SAGEMAKER ML', 'ml'),
-                (COL[4], '⑤ SERVING', 'srv'), (COL[5], '⑥ BRIEF LLM', 'agt'),
+                (COL[4], '⑤ SERVING', 'srv'), (COL[5], '⑥ AGENT LLM', 'agt'),
                 (COL[6], '⑦ DASHBOARD', 'bi')]:
     head(x, 5.66, t, T[k][1])
 
 # ---------------- boxes ----------------
-box(COL[0], r1, BW, BH, 'Ventes synthétiques\nCSV / Parquet\nbackfill', 'src')
-box(COL[0], r2, BW, BH, 'POS event\nsimulator\n(Python replay)', 'src')
+box(COL[0], r1, BW, BH, 'CSV Favorita\nuploads/ S3\nimport Glue', 'src')
+box(COL[0], r2, BW, BH, 'Rejeu du\ndernier jour\n(SSM → producteur)', 'src')
 
-box(COL[1], r1, BW, BH, 'Kafka topic\nsales.events\n(Kafka EC2 / Redpanda)', 'ing')
+box(COL[1], r1, BW, BH, 'Kafka topic\nsales.events\n(Kafka EC2)', 'ing')
 box(COL[1], r2, BW, BH, 'Firehose DirectPut\npont Kafka vers S3\n(micro-lots)', 'ing', fs=7.2)
 
 box(COL[2], r1, BW, BH, 'S3  raw/\nJSON.gz partitions', 'lake')
@@ -95,17 +95,17 @@ box(COL[2], r3, BW, BH, 'S3  curated/\nParquet (store, date)', 'lake')
 box(COL[2], r4, BW, BH, 'Tables Glue / Athena\nKPI actifs', 'lake')
 
 box(COL[3], r2, BW, BH, 'Processing Job\nfeatures: lags,\ncalendar, promo', 'ml', fs=7.2)
-box(COL[3], r3, BW, BH, 'Training Job\nLightGBM global\n+ HPO', 'ml', weight='bold')
+box(COL[3], r3, BW, BH, 'Training Job\nLightGBM global\nP50 + P10/P90 CQR', 'ml', weight='bold')
 box(COL[3], r4, BW, BH, 'Evaluation +\nConditionStep\nWAPE · RMSLE · P10/P90', 'ml', fs=7.0)
 box(COL[3], r5, BW, BH, 'Model Registry\ncandidat approuvé', 'ml')
 
-box(COL[4], r2, BW, BH, 'Model Monitor\n+ CloudWatch', 'srv', dashed=True, fs=7.3)
-box(COL[4], r3, BW, BH, 'SageMaker Endpoint\n(serverless)', 'srv', fs=7.3)
+box(COL[4], r2, BW, BH, 'CloudWatch\nlogs + alarmes', 'srv', fs=7.3)
+box(COL[4], r3, BW, BH, 'SageMaker Endpoint\n(optionnel)', 'srv', fs=7.3)
 box(COL[4], r4, BW, BH, 'Batch Transform\n16-day forecast', 'srv', fs=7.3)
 box(COL[4], r5, BW, BH, 'S3 forecast/ + actif\nP10 · médiane · P90', 'srv', fs=7.3)
 
 box(COL[5], 3.61, BW, 1.34,
-    'Chaîne LangChain\nagrégats des ventes\nprompt structuré\nOllama (local)\nvalidation du texte\nbrief hebdo → S3',
+    'Agent LangGraph\noutils en lecture seule\nprévisions · qualité\ndocuments · modèle\nLLM HF sur SageMaker\nrapport IA → S3',
     'agt', fs=7.0, lh=1.42)
 
 box(COL[6], 4.19, BW, 0.52, 'QuickSight\n(production option)', 'bi', dashed=True, fs=6.9)
@@ -127,7 +127,7 @@ arr((COL[3], r3 - BH/2), (COL[3], r4 + BH/2), label='model', ldx=0.39, ldy=0.0, 
 arr((COL[3], r4 - BH/2), (COL[3], r5 + BH/2), label='WAPE < seuil', ldx=0.55, ldy=0.0, fs=6.3)
 arr((COL[3] + BW/2, r5 + 0.16), (COL[4] - BW/2, r3 - 0.16), label='deploy', ldy=0.15, fs=6.3)
 arr((COL[3] + BW/2, r5 + 0.02), (COL[4] - BW/2, r4 - 0.02), label='daily', ldy=-0.15, fs=6.3)
-arr((COL[4], r3 + BH/2), (COL[4], r2 - BH/2), style=':', label='drift', ldx=0.34, ldy=0.0, fs=6.3)
+arr((COL[4], r3 + BH/2), (COL[4], r2 - BH/2), style=':', label='logs', ldx=0.34, ldy=0.0, fs=6.3)
 arr((COL[4], r4 - BH/2), (COL[4], r5 + BH/2), label='P10/90', ldx=0.40, ldy=0.0, fs=6.3)
 arr((COL[4] + BW/2, r5 + 0.12), (COL[5] - BW/2, 3.10), label='forecasts', ldy=-0.15, fs=6.3)
 arr((COL[5] + BW/2, 3.72), (COL[6] - BW/2, 3.44), label='brief', ldy=0.13, fs=6.3)
@@ -151,10 +151,10 @@ ax.text(4.99, ly, 'supervision', fontsize=6.8, family=F, color='#3d3d3d', va='ce
 ax.text(0.18, 3.52, 'Contraintes AWS Learner Lab (plan B intégré)', fontsize=7.4,
         family=F, weight='bold', color='#8a4b00', va='center')
 for i, line in enumerate([
-    '• MSK indisponible → Kafka EC2, Redpanda local',
-    '• Bedrock souvent bloqué → JumpStart / Ollama',
-    '• QuickSight hors lab → Streamlit (option QuickSight)',
-    '• Rôle unique LabRole · endpoint serverless · teardown',
+    '• MSK refusé → Kafka open-source sur EC2',
+    '• Bedrock indisponible → LLM Hugging Face sur SageMaker',
+    '• QuickSight hors lab → Streamlit sur notebook SageMaker',
+    '• Rôle unique LabRole · horaires désactivés · teardown',
 ]):
     ax.text(0.18, 3.26 - i * 0.19, line, fontsize=6.8, family=F,
             color='#5a6b7b', va='center')

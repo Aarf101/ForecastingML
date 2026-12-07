@@ -58,7 +58,10 @@ def model_fn(model_dir: str) -> dict:
     print(f"[inference] horizons chargés : {sorted(models)}")
     quantiles = {h: {q: lgb.Booster(model_file=str(root / f"quantile_{h}_{q}.txt"))
                      for q in (10, 90)} for h in models} if metadata.get("quantiles") else {}
-    return {"models": models, "features": metadata["features"], "quantiles": quantiles}
+    # Marges conformes par horizon ; absentes des anciens artefacts (= 0).
+    margins = {int(h): float(m) for h, m in metadata.get("interval_margins", {}).items()}
+    return {"models": models, "features": metadata["features"], "quantiles": quantiles,
+            "margins": margins}
 
 
 def _as_frame(data, features: list[str]) -> pd.DataFrame:
@@ -111,7 +114,10 @@ def predict_fn(data, model: dict) -> list[float]:
             mask = horizons == horizon
             if mask.any():
                 bounds = [np.clip(boosters[q].predict(frame.loc[mask, features]), 0, None) for q in (10, 90)]
-                lower[mask], upper[mask] = np.minimum(*bounds), np.maximum(*bounds)
+                # Même calcul que metrics.widen_interval (handler autonome, sans le paquet).
+                margin = model.get("margins", {}).get(horizon, 0.0)
+                lo = np.clip(np.minimum(*bounds) - margin, 0, None)
+                lower[mask], upper[mask] = lo, np.maximum(np.maximum(*bounds) + margin, lo)
         if not np.isfinite(lower).all() or not np.isfinite(upper).all():
             raise ValueError("quantiles non finis")
         return [{"forecast_units": float(point), "p10": float(lo), "p90": float(hi)}

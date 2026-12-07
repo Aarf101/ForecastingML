@@ -345,6 +345,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model", default=SETTINGS.ollama_model)
     parser.add_argument("--base-url", default=SETTINGS.ollama_base_url)
     parser.add_argument("--no-s3", action="store_true")
+    parser.add_argument('--live-endpoint', action='store_true',
+                        help="l'outil forecast interroge l'endpoint SageMaker du modèle actif s'il est InService")
     parser.add_argument('--attach-active', action='store_true',
                         help='lier le rapport au lot actif sans recalculer de prévisions')
     parser.add_argument(
@@ -359,6 +361,9 @@ def main(argv: list[str] | None = None) -> int:
         from retail_forecast.agent.documents import load_documents
         from retail_forecast.ingest.storage import s3_client
         forecast.attrs["agent_documents"] = load_documents(s3_client(), SETTINGS.bucket)
+    if args.live_endpoint:
+        from infra.sagemaker.deploy import live_forecaster
+        forecast.attrs["live_forecast"] = live_forecaster()
     print(f"[brief] provider {args.provider} · {len(forecast):,} prévisions agrégées")
     text = generate_brief(forecast, args.provider, model=args.model, base_url=args.base_url)
 

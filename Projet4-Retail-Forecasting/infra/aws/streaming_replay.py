@@ -63,7 +63,7 @@ def signature(record):
                       sort_keys=True, ensure_ascii=False, allow_nan=False)
 
 
-def wait_delivery(client, prefix, expected, timeout=600, poll=10):
+def wait_delivery(client, prefix, expected, timeout=600, poll=3):
     """Attend les événements effectivement livrés par Firehose, pas seulement acceptés."""
     deadline = time.monotonic() + timeout
     seen_keys, delivered = set(), set()
@@ -182,12 +182,21 @@ def coordinate(instance_id, history, output, *, require_single_day=False):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--instance-id")
-    parser.add_argument("--history", required=True)
-    parser.add_argument("--output", required=True)
+    parser.add_argument("--history")
+    parser.add_argument("--output")
+    parser.add_argument("--encoded-request", help="URI JSON encodées en base64 pour SSM")
     parser.add_argument("--worker", action="store_true")
     parser.add_argument("--single-day", action="store_true",
                         help="refuser un CSV delta qui couvre plusieurs jours")
     args = parser.parse_args(argv)
+    if args.encoded_request:
+        import base64
+        if args.history or args.output:
+            parser.error("choisir --encoded-request ou --history/--output")
+        request = json.loads(base64.b64decode(args.encoded_request, validate=True))
+        args.history, args.output = request['history'], request['output']
+    if not args.history or not args.output:
+        parser.error("--history et --output requis")
     if args.worker:
         worker(args.history, args.output, require_single_day=args.single_day)
     elif args.instance_id:

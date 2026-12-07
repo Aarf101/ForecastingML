@@ -18,9 +18,10 @@ les fichiers ; n'ouvrir ensuite que ceux qui concernent la tâche.
 | `make aws-inventory` / `make kafka-status` | état SageMaker / EC2 |
 | `make athena` / `make brief` | KPI / rapport LLM optionnel |
 | `make sagemaker-tune` | HPO optionnel, aucune promotion automatique |
-| `make sagemaker-deploy[-invoke\|-down]` | endpoint optionnel |
+| `python -m infra.sagemaker.backtest` | backtest local à origines glissantes (preuve docs/evidence/backtest_*.json) |
+| `make sagemaker-deploy[-invoke\|-down]` | endpoint serverless du modèle actif ; `brief --live-endpoint` le fait interroger par l'agent |
 | `make test` | tests hors ligne ; installer .[dev,llm] |
-| `make diagram` / `make slides` / `make report-final` | livrables, installer .[docs] |
+| `make diagram` / `make slides` / `make report-final` | livrables, installer .[docs] ; slides et rapport en LuaLaTeX (`docs/build_latex.py`, thème `docs/latex/rayon.sty`) |
 | `make up/down`, `produce/consume`, `e2e`, `etl`, `data`, `train-quick` | développement local uniquement |
 
 Utiliser **`.venv/bin/python`**, jamais le Python système pour le code du projet.
@@ -41,6 +42,12 @@ embarqué dans les artefacts, pas un doublon de dépendances de développement.
 - `agent/analyst.py` : agent LangGraph (nœuds agent ⇄ tools), outils LangChain en lecture seule.
 - `agent/brief.py`, `agent/conversation.py` : rapport optionnel et chat, Ollama ou SageMaker.
 - `infra/aws/workflows.py` : unique orchestrateur maintenu et archive en liste blanche.
+- `infra/aws/workflow_layout.py` : découpe chaque parcours CSV en parent + enfants
+  (`-input`, `-kafka-firehose`, `-training-publication`, `-finalization`) et ajoute
+  les Retry bornés aux erreurs API passagères ; `replay_states.py` : états SSM
+  du replay Kafka et de la finalisation exécutée sur l'hôte EC2.
+- `infra/sagemaker/prepared_images.py`, `Dockerfile.{processing,serving}` : images
+  préparées optionnelles (PROCESSING_IMAGE_URI / SERVING_IMAGE_URI).
 - `infra/aws/glue_jobs.py`, `infra/glue/` : import CSV et ETL.
 - `infra/aws/ec2_kafka.py`, `firehose_direct.py` : streaming ; bootstrap partagé avec workflows.
 - `infra/aws/streaming_replay.py` : replay du dernier jour réel, preuve Firehose S3 avant Glue.
@@ -95,12 +102,17 @@ intervalles, séries, documents, prédictions du modèle SageMaker actif), sans
 action d'écriture ni commande ; budget de pas et trace auditable. Le PDF autorise Hugging Face/OpenLLM sur
 SageMaker si Bedrock est inaccessible ; Ollama est le backend local historique.
 
-Dernière validation AWS historique : v8 médian, WAPE 0,404595, 19 200 sorties,
-ancien dataset synthétique ; notebook arrêté et horaires désactivés à ce contrôle.
-Voir docs/evidence/median_aws_integration.json. Ne pas affirmer un état AWS courant
-sans contrôle. Favorita réel a été importé/rejoué (Kafka/Firehose)/nettoyé le 30 novembre ;
-entraînement interrompu sur demande, aucune publication réelle active.
-La nouvelle finalisation qualité/Athena/rapport n'est pas encore validée en AWS.
+Dernière validation AWS (5 décembre 2026) : Favorita magasin 1 (33 familles,
+historique 2013-01-01 → 2017-08-14), modèle v14 avec P10/P90 calibrés (CQR) :
+WAPE 0,1199 contre 0,1446 baseline, couverture 78,6 %. Entraînement et inférence
+CSV (streaming) réussis ; endpoint serverless v14 invoqué (P10/P50/P90 identiques au
+Batch Transform) ; voir docs/evidence/favorita_2026-12-05.json. Backtest 6 plis
+(nov. 2016 → août 2017) : 6/6 plis gagnés, gain moyen 16,5 % (4,9 % à 25,6 %).
+Le 6 décembre : agent `--live-endpoint` servi par l'endpoint (docs/evidence/agent_live_2026-12-06.*)
+et dashboard vérifié au navigateur sur le notebook (docs/evidence/dashboard_2026-12-06.png). CI GitHub Actions :
+`../.github/workflows/tests.yml` (tests hors ligne). Ne pas
+affirmer un état AWS courant sans contrôle. Ancienne référence synthétique v8 :
+docs/evidence/median_aws_integration.json.
 
 Les anciens lanceurs Kinesis, orchestrateur Lambda/gate, bootstrap monolithiques,
 CloudFormation alternatif et expériences Chronos/médiane terminées ont été retirés.
@@ -119,7 +131,12 @@ Inférence complète : finalisation avant CAS du manifeste, qualité JSON sous
 quality/runs/, Athena et rapport facultatif sous reports/runs/. Le rapport exige
 ai_report=true et un endpoint LLM SageMaker existant ; jamais créé implicitement.
 EventBridge quotidien configurable sur retail-csv-inference (--daily-source,
---daily-mapping, --daily-streaming), toujours désactivé au déploiement. Les anciens
+--daily-mapping, --daily-streaming) et mensuel sur retail-csv-training
+(--monthly-source, --monthly-mapping, --monthly-streaming), toujours désactivés
+au déploiement ; sans source, la règle mensuelle n'a plus de cible. Les parents
+CSV journalisent leurs erreurs dans /aws/vendedlogs/states/retail-csv-workflows
+(ignoré si LabRole refuse) et ont une alarme CloudWatch `<parcours>-failed` ;
+ALERT_EMAIL (optionnel) l'abonne par e-mail au topic SNS `retail-workflow-alerts`. Les anciens
 inputs synthétiques ne restent pas sur cette règle. EC2 redémarrée par le replay
 uniquement si arrêtée, puis arrêtée si ce replay l'avait démarrée.
 Limites configurables TRAINING_MAX_RUNTIME_SECONDS=10800,

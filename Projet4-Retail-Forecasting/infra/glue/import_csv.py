@@ -6,6 +6,7 @@ streaming : ce script n'utilise ni Kafka ni Firehose.
 """
 
 import sys
+import runpy
 
 from awsglue.context import GlueContext
 from awsglue.utils import getResolvedOptions
@@ -23,7 +24,7 @@ def resolve_args(argv):
             if index + 1 == len(argv) or argv[index + 1].startswith("--"):
                 argv[index] = token + "=__NONE__"
     names = ["BUCKET", "SOURCE", "JOB_NAME"]
-    for name in ("DATASET", "MAPPING", "SET", "TARGET"):
+    for name in ("DATASET", "MAPPING", "SET", "TARGET", "CURATED_TARGET", "BASE_ACTIVE"):
         if any(arg == "--" + name or arg.startswith("--" + name + "=") for arg in argv):
             names.append(name)
     resolved = getResolvedOptions(argv, names)
@@ -31,6 +32,20 @@ def resolve_args(argv):
         if resolved.get(name) == "__NONE__":
             resolved[name] = ""
     return resolved
+
+
+def run_curated(args):
+    """Enchaîne l'ETL partagé après une écriture raw réussie, sur le même Spark."""
+    original_argv = sys.argv
+    try:
+        sys.argv = ["etl_spark.py", "--JOB_NAME", args["JOB_NAME"], "--BUCKET", args["BUCKET"],
+                    "--HISTORY_SOURCE", args["TARGET"], "--SALES_SOURCE", "__NONE__",
+                    "--TARGET", args["CURATED_TARGET"]]
+        if args.get('BASE_ACTIVE'):
+            sys.argv.extend(['--BASE_ACTIVE', args['BASE_ACTIVE']])
+        runpy.run_module("etl_spark", run_name="__main__")
+    finally:
+        sys.argv = original_argv
 
 
 args = resolve_args(sys.argv)
@@ -141,3 +156,7 @@ print(f"[load] normalisé : {n:,} lignes · {df.select('store_id').distinct().co
 # --- 3. écriture Parquet (historique) ---------------------------------------
 df.write.mode("overwrite").option("compression", "snappy").parquet(target)
 print(f"[load] écrit {target}")
+
+if args.get("CURATED_TARGET"):
+    # Réutilise le même Spark après l'écriture raw ; aucune seconde implémentation ETL.
+    run_curated({**args, "TARGET": target})

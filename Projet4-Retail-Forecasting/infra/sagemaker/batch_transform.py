@@ -193,9 +193,11 @@ def run_transform(sm, job_name: str, model_name: str, input_uri: str) -> None:
     sm.create_transform_job(
         TransformJobName=job_name,
         ModelName=model_name,
-        BatchStrategy="SingleRecord",
-        MaxConcurrentTransforms=1,
-        MaxPayloadInMB=2,
+        # Mini-lots JSONL validés contre SingleRecord dans AWS ; le handler
+        # prédit par horizon et collect_output rétablit une ligne par résultat.
+        BatchStrategy="MultiRecord",
+        MaxConcurrentTransforms=2,
+        MaxPayloadInMB=1,
         TransformInput={
             "DataSource": {"S3DataSource": {"S3DataType": "S3Prefix", "S3Uri": input_uri}},
             "ContentType": "application/json",
@@ -211,7 +213,7 @@ def run_transform(sm, job_name: str, model_name: str, input_uri: str) -> None:
     print(f"[transform] job {job_name} sur {INSTANCE} — attente…")
     try:
         sm.get_waiter("transform_job_completed_or_stopped").wait(
-            TransformJobName=job_name, WaiterConfig={"Delay": 15, "MaxAttempts": 60}
+            TransformJobName=job_name, WaiterConfig={"Delay": 5, "MaxAttempts": 180}
         )
         status = sm.describe_transform_job(TransformJobName=job_name)["TransformJobStatus"]
     except BaseException:
@@ -254,17 +256,22 @@ def collect_output(s3, rows: pd.DataFrame, version: int, job_name: str, *, forec
     for key in keys:
         body = s3.get_object(Bucket=SETTINGS.bucket, Key=key)["Body"].read().decode()
         lines.extend(l for l in body.splitlines() if l.strip())
-    if len(lines) != len(rows):
-        raise SystemExit(f"{len(lines)} prédictions pour {len(rows)} lignes d'entrée")
+    # MultiRecord renvoie une liste par mini-lot. L'ordre S3 est conservé ;
+    # les anciens jobs SingleRecord restent lisibles avec le même décodeur.
+    parsed = []
+    for line in lines:
+        value = json.loads(line)
+        parsed.extend(value if isinstance(value, list) else [value])
+    if len(parsed) != len(rows):
+        raise SystemExit(f"{len(parsed)} prédictions pour {len(rows)} lignes d'entrée")
 
     forecast = rows[["store_id", "item_id", "date", "target_date", "horizon"]].copy()
     forecast = forecast.rename(columns={"date": "origin_date"})
-    parsed = [json.loads(line) for line in lines]
     parsed = [value[0] if isinstance(value, list) and len(value) == 1 else value for value in parsed]
     intervals = all(isinstance(value, dict) and set(value) == {"forecast_units", "p10", "p90"} for value in parsed)
     if "return_quantiles" in rows and rows["return_quantiles"].all() and not intervals:
         raise ValueError("sortie sans quantiles : publication bloquée")
-    forecast["forecast_units"] = [float(v["forecast_units"]) for v in parsed] if intervals else [_prediction(l) for l in lines]
+    forecast["forecast_units"] = [float(v["forecast_units"]) for v in parsed] if intervals else [_prediction(json.dumps(v)) for v in parsed]
     if intervals:
         for column in ["p10", "p90"]:
             forecast[column] = [float(v[column]) for v in parsed]

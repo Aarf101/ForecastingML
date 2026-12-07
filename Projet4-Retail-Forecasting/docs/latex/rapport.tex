@@ -1,0 +1,90 @@
+% Rapport technique final — squelette. Les chiffres (facts.tex), le corps
+% (body.tex) et les graphiques (chart_*.tex) sont générés depuis les preuves
+% par docs/build_latex.py ; ne pas les recopier ici à la main.
+\documentclass[10pt,a4paper]{article}
+\usepackage[french]{babel}
+\usepackage{rayon}
+\IfFontExistsTF{Palatino Linotype}{\setmainfont{Palatino Linotype}}{}
+\usepackage[a4paper,left=34mm,right=24mm,top=24mm,bottom=28mm]{geometry}
+\usepackage{microtype,graphicx,booktabs,tabularx,enumitem,titlesec,fancyhdr,float,tcolorbox}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{../../docs/diagrams/}{./}}
+\input{facts}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt plus 1pt}
+\linespread{1.12}
+\pagecolor{white}
+
+% Titres : numéro vermillon dans la marge, filet sous le titre.
+\renewcommand\thesection{\ifnum\value{section}<10 0\fi\arabic{section}}
+\titleformat{\section}[block]{\headfont\fontsize{21}{25}\selectfont\color{ink}}
+  {\llap{\color{signal}\thesection\hspace{6mm}}}{0pt}{}[\vspace{1.5mm}{\color{rule}\titlerule[.7pt]}]
+\titlespacing*{\section}{0pt}{9mm}{4mm}
+\titleformat{\subsection}[block]{\headfont\large\color{inksoft}}{}{0pt}{}
+\titlespacing*{\subsection}{0pt}{5mm}{1.5mm}
+
+\pagestyle{fancy}
+\fancyhf{}
+\renewcommand{\headrulewidth}{0pt}
+\fancyfoot[L]{\sffamily\scriptsize\color{muted}Retail ML Forecasting \textperiodcentered{} rapport technique \textperiodcentered{} décembre 2026}
+\fancyfoot[R]{\numfont\small\color{signal}\thepage}
+
+% Légende de figure, sans flottant.
+\newcommand{\figcap}[1]{\par\vspace{1mm}{\sffamily\footnotesize\color{muted}#1}\par\vspace{2mm}}
+
+\hypersetup{pdftitle={Retail ML Forecasting - rapport technique final}, pdfauthor={Projet 4}}
+
+\begin{document}
+
+% ------------------------------------------------------------------ Couverture
+\begin{titlepage}
+\begin{tikzpicture}[remember picture, overlay]
+  \fill[ink] (current page.north west) rectangle ([yshift=-172mm]current page.north east);
+  \node[anchor=north west, inner sep=0, text width=150mm] at ([xshift=26mm,yshift=-30mm]current page.north west) {%
+    {\headfont\color{signal}\large PROJET 4 \textperiodcentered{} RAPPORT TECHNIQUE FINAL}\par\vspace{7mm}
+    {\headfont\color{paper}\fontsize{50}{50}\selectfont Retail ML\\[2mm]Forecasting}\par\vspace{7mm}
+    {\lightfont\color{paper!80!ink}\fontsize{15}{20}\selectfont Prévoir les ventes de J+1 à J+16, rayon par rayon,\\avec leur fourchette de risque.}};
+  \node[anchor=south west, inner sep=0] at ([xshift=26mm,yshift=-164mm]current page.north west)
+    {\fanmotif[paper]{158mm}{46mm}};
+  \node[anchor=south east, inner sep=0, font=\sffamily\tiny, text=paper!55] at ([xshift=-24mm,yshift=-168mm]current page.north east)
+    {illustration : historique, médiane et bande P10/P90};
+  \node[anchor=north west, inner sep=0] at ([xshift=26mm,yshift=-186mm]current page.north west) {%
+    \setlength{\kpiwidth}{36mm}\renewcommand{\kpisize}{26pt}%
+    \kpi{\factWape}{WAPE du modèle actif v\factV, 16 horizons}\hspace{3mm}%
+    \kpi[baseline]{\factBase}{WAPE de la baseline saisonnière}\hspace{3mm}%
+    \kpi[prior]{\factBtWon/\factBtFolds}{périodes de backtest gagnées}\hspace{3mm}%
+    \kpi[band]{\factCov}{couverture P10/P90 (80\,\% visé)}};
+  \node[anchor=south west, inner sep=0, text width=158mm, font=\sffamily\small, text=inksoft]
+    at ([xshift=26mm,yshift=26mm]current page.south west) {%
+    {\color{rule}\rule{158mm}{.6pt}}\par\vspace{3mm}
+    Données réelles Kaggle Favorita (magasin \factStore, \factSeries{} familles, \factStartYear--\factEndYear)
+    \hfill AWS Academy Learner Lab\par
+    Validation AWS du \factDateLong{} \hfill \factTests{} tests hors ligne};
+\end{tikzpicture}
+\end{titlepage}
+
+% ------------------------------------------------------------------ Synthèse
+\thispagestyle{fancy}
+{\headfont\fontsize{21}{25}\selectfont\color{ink} Synthèse}\par\vspace{1.5mm}{\color{rule}\hrule height .7pt}\vspace{5mm}
+
+\begin{tcolorbox}[colback=paper, colframe=paper, arc=2pt, boxsep=2mm, left=3mm, right=3mm]
+{\headfont\color{signal}\small CE QUE DEMANDE LE SUJET \hfill OÙ LE TROUVER}\par\vspace{1mm}
+\sffamily\small
+\begin{tabularx}{\linewidth}{@{}X r@{}}
+Le pipeline complet, de l'ingestion au dashboard & section 01 \\
+Les services AWS utilisés et les substitutions du Learner Lab & section 02 \\
+Les choix de modèle et d'hyperparamètres & section 03 \\
+L'évaluation, le backtest et les résultats & section 04 \\
+La logique d'intégration du LLM et de l'agent & section 05 \\
+Le dashboard, l'exploitation et les limites & section 06 \\
+\end{tabularx}
+\end{tcolorbox}
+\vspace{4mm}
+
+\input{summary}
+
+\newpage
+\input{body}
+
+\end{document}

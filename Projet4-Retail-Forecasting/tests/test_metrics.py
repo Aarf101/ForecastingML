@@ -4,7 +4,9 @@ import math
 
 import pytest
 
-from retail_forecast.evaluate.metrics import bias, evaluate, mape, pinball_loss, rmse, wape
+from retail_forecast.evaluate.metrics import (
+    bias, conformal_margin, evaluate, mape, pinball_loss, rmse, wape, widen_interval,
+)
 
 
 def test_wape_hand_computed():
@@ -78,3 +80,20 @@ def test_rmsle_zeros_and_known_log_error():
 def test_rmsle_rejects_invalid_quantities(value):
     from retail_forecast.evaluate.metrics import rmsle
     with pytest.raises(ValueError): rmsle([0], [value])
+
+
+def test_conformal_margin_restores_target_coverage():
+    # Intervalles bruts trop étroits : 2 points sur 5 dedans (40 %).
+    y = [0, 5, 10, 15, 20]
+    lower, upper = [4] * 5, [11] * 5
+    margin = conformal_margin(y, lower, upper, level=0.8)
+    lo, hi = widen_interval(lower, upper, margin)
+    assert margin > 0
+    assert sum(a <= v <= b for v, a, b in zip(y, lo, hi)) / len(y) >= 0.8
+
+
+def test_conformal_margin_can_shrink_and_never_goes_negative():
+    # Intervalles trop larges : marge négative, bornes toujours ordonnées et >= 0.
+    lo, hi = widen_interval([0, 3], [100, 4], conformal_margin([50, 50], [0, 0], [100, 100]))
+    assert (lo >= 0).all() and (hi >= lo).all()
+    assert widen_interval([5], [3], 0.0)[0][0] == 3

@@ -7,7 +7,7 @@ import json
 import tarfile
 from pathlib import Path
 
-from infra.sagemaker.launch import IMAGE
+from infra.sagemaker.launch import IMAGE, immutable_image
 from retail_forecast.config import ROOT, SETTINGS
 from retail_forecast.ingest.storage import s3_client
 
@@ -41,7 +41,8 @@ def definition(mode, bundle_uri, bootstrap_uri):
         'Parameters': {
             'ProcessingJobName.$': "States.Format('retail-lifecycle-{}', States.UUID())",
             'RoleArn': SETTINGS.role_arn,
-            'AppSpecification': {'ImageUri': IMAGE,
+            'AppSpecification': {'ImageUri': (immutable_image(SETTINGS.processing_image_uri)
+                                             if SETTINGS.processing_image_uri else IMAGE),
                 'ContainerEntrypoint': ['python3', '/opt/ml/processing/input/script/bootstrap.py'],
                 'ContainerArguments': [mode]},
             'Environment': {'S3_BUCKET': SETTINGS.bucket, 'AWS_REGION': SETTINGS.region,
@@ -71,6 +72,8 @@ def definition(mode, bundle_uri, bootstrap_uri):
                            'Arguments': {'--BUCKET': SETTINGS.bucket}},
             'ResultPath': None, 'Next': 'Lifecycle'},
         'Lifecycle': processing}}
+    if SETTINGS.serving_image_uri:
+        processing['Parameters']['Environment']['SERVING_IMAGE_URI'] = immutable_image(SETTINGS.serving_image_uri)
     if mode == 'training':
         import copy
         recovery = copy.deepcopy(processing)
@@ -82,6 +85,13 @@ def definition(mode, bundle_uri, bootstrap_uri):
             {'Variable': '$.evaluated_execution', 'IsPresent': True, 'Next': 'RecoveryLifecycle'}],
             'Default': 'CheckETL'}
         workflow['States']['RecoveryLifecycle'] = recovery
+        completed = copy.deepcopy(recovery)
+        completed['Parameters']['AppSpecification']['ContainerArguments.$'] = (
+            "States.Array('training', '--completed-execution', $.completed_execution)")
+        completed['Parameters']['Environment']['GENERATE_AI_REPORT.$'] = "States.Format('{}', $.ai_report)"
+        workflow['States']['CheckResume']['Choices'].insert(0, {
+            'Variable': '$.completed_execution', 'IsPresent': True, 'Next': 'CompletedRecoveryLifecycle'})
+        workflow['States']['CompletedRecoveryLifecycle'] = completed
     return workflow
 
 
@@ -105,22 +115,11 @@ def csv_definition(mode, bundle_uri, bootstrap_uri, streaming_instance=None):
         "GENERATE_AI_REPORT.$": "States.Format('{}', $.request.ai_report)"})
     # Les valeurs facultatives sont définies avant de lire les JSONPaths.
     defaults = json.dumps({"mapping": "__NONE__", "constants": "__NONE__", "ai_report": False})
-    replay = copy.deepcopy(lifecycle)
-    del replay["End"]
-    replay["ResultPath"] = None
-    replay["TimeoutSeconds"] = 1800
-    replay["Parameters"]["StoppingCondition"] = {"MaxRuntimeInSeconds": 1700}
-    replay["Parameters"]["ProcessingJobName.$"] = "States.Format('retail-replay-{}', States.UUID())"
-    spec = replay["Parameters"]["AppSpecification"]
-    del spec["ContainerArguments"]
+    from infra.aws.replay_states import replay_branch
     sales = "States.Format('real/" + mode + "/{}/raw/sales/', $$.Execution.Name)"
-    spec["ContainerArguments.$"] = (
-        "States.Array('streaming', '--instance-id', '" + (streaming_instance or "unconfigured")
-        + "', '--history', " + history + ", '--output', " + sales
-        + (", '--single-day')" if mode == "inference" else ")"))
-    replay["Parameters"]["Environment"].pop("CURATED_PREFIX.$")
-    replay["Parameters"]["Environment"].pop("GENERATE_AI_REPORT.$")
-    replay["Next"] = "StreamingETL"
+    replay = {'Type': 'Parallel', 'ResultPath': None, 'Next': 'StreamingETL',
+        'Branches': [replay_branch(streaming_instance or 'unconfigured', bundle_uri,
+            history, sales, single_day=mode == 'inference')]}
     streaming_etl = {"Type": "Task", "Resource": "arn:aws:states:::glue:startJobRun.sync",
         "Parameters": {"JobName": "retail-etl-raw-to-curated", "Arguments": {
             "--BUCKET": bucket, "--HISTORY_SOURCE.$": history,
@@ -137,6 +136,10 @@ def csv_definition(mode, bundle_uri, bootstrap_uri, streaming_instance=None):
         # cacher préparation et Batch Transform dans un unique Lifecycle.
         context = "States.Format('inference/runs/{}/context.json', $$.Execution.Name)"
         features = copy.deepcopy(lifecycle)
+        # Même image numérique que le preprocessing d'entraînement : les
+        # différences d'arrondi pandas/numpy peuvent changer une feuille d'arbre.
+        features['Parameters']['AppSpecification']['ImageUri'] = (
+            immutable_image(SETTINGS.processing_image_uri) if SETTINGS.processing_image_uri else IMAGE)
         features.pop("End")
         features["Parameters"]["ProcessingJobName.$"] = (
             "States.Format('retail-features-{}', States.UUID())")
@@ -150,7 +153,6 @@ def csv_definition(mode, bundle_uri, bootstrap_uri, streaming_instance=None):
         features["Next"] = "BatchInference"
 
         batch = copy.deepcopy(lifecycle)
-        batch.pop("End")
         batch["Parameters"]["ProcessingJobName.$"] = (
             "States.Format('retail-batch-{}', States.UUID())")
         spec = batch["Parameters"]["AppSpecification"]
@@ -158,6 +160,26 @@ def csv_definition(mode, bundle_uri, bootstrap_uri, streaming_instance=None):
         spec["ContainerArguments.$"] = (
             "States.Array('inference-forecast', '--context-key', " + context + ")")
         batch["End"] = True
+        if streaming_instance:
+            # Le modèle est créé par Processing ; Step Functions soumet et
+            # attend lui-même le vrai Transform Job. EC2 ne fait que finaliser.
+            spec = features['Parameters']['AppSpecification']
+            spec['ContainerArguments.$'] = (
+                "States.Array('inference-features', '--context-key', " + context
+                + ", '--transform-name', $.forecast_job.name)")
+            batch = {'Type': 'Task',
+                'Resource': 'arn:aws:states:::sagemaker:createTransformJob.sync',
+                'TimeoutSeconds': 1800, 'ResultPath': None, 'Next': 'FinalizeForecast',
+                'Parameters': {
+                    'TransformJobName.$': '$.forecast_job.name', 'ModelName.$': '$.forecast_job.name',
+                    'BatchStrategy': 'MultiRecord', 'MaxConcurrentTransforms': 2, 'MaxPayloadInMB': 1,
+                    'TransformInput': {'DataSource': {'S3DataSource': {'S3DataType': 'S3Prefix',
+                        'S3Uri.$': "States.Format('s3://" + bucket + "/inference/runs/{}/features.jsonl', $$.Execution.Name)"}},
+                        'ContentType': 'application/json', 'SplitType': 'Line'},
+                    'TransformOutput': {
+                        'S3OutputPath.$': "States.Format('s3://" + bucket + "/forecast/raw/{}/', $.forecast_job.name)",
+                        'Accept': 'application/json', 'AssembleWith': 'Line'},
+                    'TransformResources': {'InstanceType': 'ml.m5.large', 'InstanceCount': 1}}}
 
         # L'ETL quotidien lit le snapshot référencé par deployment/active.json
         # et ajoute uniquement le delta journalier. Le CSV de staging n'est
@@ -200,11 +222,37 @@ def csv_definition(mode, bundle_uri, bootstrap_uri, streaming_instance=None):
         "Lifecycle" if mode == "training" else "PrepareInferenceFeatures": lifecycle}}
     if mode == "inference":
         graph["States"]["BatchInference"] = batch
+        if streaming_instance:
+            graph['States']['ConfigureImport']['Parameters']['forecast_job'] = {
+                'name.$': "States.Format('retail-transform-{}', States.UUID())"}
+            graph['States']['FinalizeForecast'] = {'Type': 'Parallel', 'ResultPath': None, 'End': True,
+                'Branches': [replay_branch(streaming_instance, bundle_uri, history, sales,
+                    finalize_request={'context_key.$': context, 'ai_report.$': '$.request.ai_report'})]}
+    # Sans streaming : écrire raw puis lancer le même ETL dans ce Spark.
+    combined = copy.deepcopy(graph['States']['ImportCSV'])
+    combined['Parameters']['Arguments']['--CURATED_TARGET.$'] = curated
+    if mode == 'inference':
+        combined['Parameters']['Arguments']['--BASE_ACTIVE'] = 'true'
+    combined['Next'] = 'Lifecycle' if mode == 'training' else 'PrepareInferenceFeatures'
+    graph['States']['ImportAndETL'] = combined
+    del graph['States']['RunETL']
+    graph['States']['ConfigureImport']['Next'] = 'CheckStreaming'
+    graph['States']['CheckStreaming']['Choices'][0]['Next'] = (
+        'ImportCSV' if streaming_instance else 'StreamingNotConfigured')
+    graph['States']['CheckStreaming']['Default'] = 'ImportAndETL'
+    graph['States']['ImportCSV']['Next'] = 'ReplayKafka' if streaming_instance else 'StreamingNotConfigured'
     if streaming_instance:
         del graph["States"]["StreamingNotConfigured"]
     else:
+        del graph['States']['ImportCSV']
         del graph["States"]["ReplayKafka"]
         del graph["States"]["StreamingETL"]
+    if mode == 'training':
+        graph['StartAt'] = 'CheckCompletedResume'
+        graph['States']['CheckCompletedResume'] = {'Type': 'Choice', 'Choices': [{
+            'Variable': '$.completed_execution', 'IsPresent': True, 'Next': 'CompletedRecoveryLifecycle'}],
+            'Default': 'CheckSource'}
+        graph['States']['CompletedRecoveryLifecycle'] = definition(mode, bundle_uri, bootstrap_uri)['States']['CompletedRecoveryLifecycle']
     return graph
 
 
@@ -224,14 +272,117 @@ def configure_daily_inference(events, account, source, mapping="", constants="",
     print(f"[daily] retail-csv-inference ← {source} ; horaire désactivé")
 
 
+def configure_monthly_training(events, account, source, mapping="", constants="", *, streaming=False):
+    """Fait viser la règle mensuelle par le parcours CSV réel ; la règle reste désactivée."""
+    if not source.startswith(f"s3://{SETTINGS.bucket}/uploads/"):
+        raise ValueError("la source mensuelle doit être sous uploads/ dans le bucket du projet")
+    arn = f"arn:aws:states:{SETTINGS.region}:{account}:stateMachine:retail-csv-training"
+    payload = {"source": source, "mapping": mapping or "__NONE__",
+               "constants": constants or "__NONE__", "streaming": streaming}
+    events.put_rule(Name="retail-training", ScheduleExpression="cron(0 2 1 * ? *)", State="DISABLED")
+    response = events.put_targets(Rule="retail-training", Targets=[{
+        "Id": "retail-training", "Arn": arn, "RoleArn": SETTINGS.role_arn,
+        "Input": json.dumps(payload)}])
+    if response.get("FailedEntryCount"):
+        raise RuntimeError(response)
+    print(f"[monthly] retail-csv-training ← {source} ; horaire désactivé")
+
+
+LOG_GROUP = "/aws/vendedlogs/states/retail-csv-workflows"
+
+
+def _workflow_logging(account):
+    """Prépare la journalisation des erreurs Step Functions ; None si le lab la refuse."""
+    import boto3
+    from botocore.exceptions import ClientError
+    logs = boto3.client("logs", region_name=SETTINGS.region)
+    try:
+        try:
+            logs.create_log_group(logGroupName=LOG_GROUP)
+        except logs.exceptions.ResourceAlreadyExistsException:
+            pass
+        logs.put_retention_policy(logGroupName=LOG_GROUP, retentionInDays=14)
+    except ClientError as error:
+        print(f"[logs] journalisation ignorée : {error.response['Error']['Code']}")
+        return None
+    return {"level": "ERROR", "includeExecutionData": False, "destinations": [{
+        "cloudWatchLogsLogGroup": {
+            "logGroupArn": f"arn:aws:logs:{SETTINGS.region}:{account}:log-group:{LOG_GROUP}:*"}}]}
+
+
+def _put_machine(sfn, name, arn, body, logging):
+    """Crée ou met à jour un parcours ; retente sans journalisation si LabRole la refuse."""
+    from botocore.exceptions import ClientError
+    for config in ([logging, None] if logging else [None]):
+        extra = {"loggingConfiguration": config} if config else {}
+        try:
+            try:
+                sfn.describe_state_machine(stateMachineArn=arn)
+            except sfn.exceptions.StateMachineDoesNotExist:
+                sfn.create_state_machine(name=name, definition=body, roleArn=SETTINGS.role_arn,
+                                         type="STANDARD", **extra)
+            else:
+                sfn.update_state_machine(stateMachineArn=arn, definition=body,
+                                         roleArn=SETTINGS.role_arn, **extra)
+            return bool(config)
+        except ClientError as error:
+            if not config or error.response["Error"]["Code"] not in {"AccessDeniedException", "InvalidLoggingConfiguration"}:
+                raise
+            print(f"[logs] {name} : journalisation refusée ({error.response['Error']['Code']})")
+    return False
+
+
+ALERT_TOPIC = "retail-workflow-alerts"
+
+
+def _alert_topic():
+    """Topic SNS des échecs si ALERT_EMAIL est défini ; abonnement à confirmer par e-mail."""
+    if not SETTINGS.alert_email:
+        return None
+    import boto3
+    from botocore.exceptions import ClientError
+    sns = boto3.client("sns", region_name=SETTINGS.region)
+    try:
+        topic = sns.create_topic(Name=ALERT_TOPIC)["TopicArn"]  # idempotent
+        subscribed = {s.get("Endpoint") for s in sns.list_subscriptions_by_topic(TopicArn=topic).get("Subscriptions", [])}
+        if SETTINGS.alert_email not in subscribed:
+            sns.subscribe(TopicArn=topic, Protocol="email", Endpoint=SETTINGS.alert_email)
+            print("[alarm] abonnement e-mail créé : confirmer le lien reçu")
+        return topic
+    except ClientError as error:
+        print(f"[alarm] SNS ignoré : {error.response['Error']['Code']}")
+        return None
+
+
+def _failure_alarm(name, arn, topic=None):
+    """Alarme CloudWatch dès qu'une exécution échoue ; e-mail via SNS si un topic est fourni."""
+    import boto3
+    from botocore.exceptions import ClientError
+    try:
+        boto3.client("cloudwatch", region_name=SETTINGS.region).put_metric_alarm(
+            AlarmActions=[topic] if topic else [],
+            AlarmName=f"{name}-failed", AlarmDescription=f"Exécution {name} en échec",
+            Namespace="AWS/States", MetricName="ExecutionsFailed",
+            Dimensions=[{"Name": "StateMachineArn", "Value": arn}], Statistic="Sum",
+            Period=300, EvaluationPeriods=1, Threshold=1,
+            ComparisonOperator="GreaterThanOrEqualToThreshold", TreatMissingData="notBreaching")
+    except ClientError as error:
+        print(f"[alarm] {name} ignorée : {error.response['Error']['Code']}")
+
+
 def deploy(with_streaming=False, daily_source=None, daily_mapping="", daily_constants="",
-           daily_streaming=False, daily_ai_report=False, streaming_instance_id=None):
+           daily_streaming=False, daily_ai_report=False, streaming_instance_id=None,
+           monthly_source=None, monthly_mapping="", monthly_constants="", monthly_streaming=False):
     """Réutilise LabRole ; EC2 est préparée seulement sur demande explicite."""
     import boto3
     from infra.aws.glue_jobs import deploy_glue_job, deploy_loader_job
 
     if not SETTINGS.role_arn or not SETTINGS.bucket or SETTINGS.s3_endpoint_url:
         raise ValueError('configurer le bucket AWS, LabRole et S3_ENDPOINT_URL vide')
+    if monthly_source and not monthly_source.startswith(f"s3://{SETTINGS.bucket}/uploads/"):
+        raise ValueError("source mensuelle attendue sous uploads/ dans le bucket du projet")
+    if monthly_streaming and not (with_streaming or streaming_instance_id):
+        raise ValueError("--monthly-streaming nécessite une instance Kafka configurée")
     if daily_source and not daily_source.startswith(f"s3://{SETTINGS.bucket}/uploads/"):
         raise ValueError("source quotidienne attendue sous uploads/ dans le bucket du projet")
     if with_streaming and streaming_instance_id:
@@ -265,6 +416,7 @@ def deploy(with_streaming=False, daily_source=None, daily_mapping="", daily_cons
     events = boto3.client('events', region_name=SETTINGS.region)
     try:
         existing_targets = events.list_targets_by_rule(Rule="retail-inference").get("Targets", [])
+        existing_targets += events.list_targets_by_rule(Rule="retail-training").get("Targets", [])
     except events.exceptions.ResourceNotFoundException:
         existing_targets = []
     try:
@@ -292,19 +444,35 @@ def deploy(with_streaming=False, daily_source=None, daily_mapping="", daily_cons
             raise RuntimeError(response)
         print(f'{name}: {arn} ; horaire UTC {schedule} (désactivé)')
 
-    # Les parcours CSV réels se lancent manuellement ; aucun horaire ne les déclenche.
+    # Les parcours CSV réels se lancent manuellement ou par les horaires désactivés.
+    logging = _workflow_logging(account)
+    alert_topic = _alert_topic()
     for mode in ("training", "inference"):
         name = f"retail-csv-{mode}"
         arn = f"arn:aws:states:{SETTINGS.region}:{account}:stateMachine:{name}"
-        body = json.dumps(csv_definition(mode, f's3://{SETTINGS.bucket}/{prefix}/runtime.tar.gz',
-                                         f's3://{SETTINGS.bucket}/{prefix}/bootstrap.py', streaming_instance))
-        try:
-            sfn.describe_state_machine(stateMachineArn=arn)
-        except sfn.exceptions.StateMachineDoesNotExist:
-            sfn.create_state_machine(name=name, definition=body, roleArn=SETTINGS.role_arn, type='STANDARD')
+        from infra.aws.workflow_layout import compact_csv, install_children
+        graph, children = compact_csv(csv_definition(mode, f's3://{SETTINGS.bucket}/{prefix}/runtime.tar.gz',
+                                         f's3://{SETTINGS.bucket}/{prefix}/bootstrap.py', streaming_instance), arn)
+        install_children(sfn, children, SETTINGS.role_arn)
+        logged = _put_machine(sfn, name, arn, json.dumps(graph), logging)
+        _failure_alarm(name, arn, alert_topic)
+        print(f"{name}: {arn} ; exécution manuelle avec source S3"
+              + (f" ; erreurs → {LOG_GROUP}" if logged else ""))
+
+    if monthly_source:
+        configure_monthly_training(events, account, monthly_source, monthly_mapping,
+                                   monthly_constants, streaming=monthly_streaming)
+    else:
+        monthly = next((json.loads(t.get("Input", "{}")) for t in existing_targets
+                        if t.get("Arn", "").endswith(":retail-csv-training")), {})
+        if monthly.get("source"):
+            configure_monthly_training(events, account, **monthly)
         else:
-            sfn.update_state_machine(stateMachineArn=arn, definition=body, roleArn=SETTINGS.role_arn)
-        print(f"{name}: {arn} ; exécution manuelle avec source S3")
+            # Ne jamais laisser la règle mensuelle viser l'ancien parcours synthétique.
+            removed = events.remove_targets(Rule="retail-training", Ids=["retail-training"])
+            if removed.get("FailedEntryCount"):
+                raise RuntimeError(removed)
+            print("[monthly] désactivé, sans cible : configurer --monthly-source et --monthly-mapping")
 
     if daily_source:
         configure_daily_inference(events, account, daily_source, daily_mapping, daily_constants,
@@ -335,12 +503,18 @@ def main(argv=None):
     parser.add_argument("--daily-constants", default="")
     parser.add_argument("--daily-streaming", action="store_true")
     parser.add_argument("--daily-ai-report", action="store_true")
+    parser.add_argument("--monthly-source", help="CSV S3 complet utilisé par l'horaire mensuel désactivé")
+    parser.add_argument("--monthly-mapping", default="")
+    parser.add_argument("--monthly-constants", default="")
+    parser.add_argument("--monthly-streaming", action="store_true")
     args = parser.parse_args(argv)
     if args.action == 'up':
         deploy(with_streaming=args.with_streaming, daily_source=args.daily_source,
                daily_mapping=args.daily_mapping, daily_constants=args.daily_constants,
                daily_streaming=args.daily_streaming, daily_ai_report=args.daily_ai_report,
-               streaming_instance_id=args.streaming_instance_id)
+               streaming_instance_id=args.streaming_instance_id,
+               monthly_source=args.monthly_source, monthly_mapping=args.monthly_mapping,
+               monthly_constants=args.monthly_constants, monthly_streaming=args.monthly_streaming)
     elif args.action in ['run', 'status']:
         import boto3
         session = boto3.Session(profile_name=SETTINGS.profile or None, region_name=SETTINGS.region)

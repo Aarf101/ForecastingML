@@ -22,7 +22,7 @@ Model Monitor et QuickSight restent des options de la cible, non démontrées.
 | ③ | Lake & ETL | **S3** `raw/` (JSON.gz) → **Glue ETL** PySpark via Step Functions (clean, dédup, typage) → **S3** `curated/` (Parquet, partitionné store/date) → **DDL Glue/Athena** | zone brute immuable + zone curée requêtable |
 | ④ | SageMaker ML | **Processing Job** (features) → **Training Job** (LightGBM global) + **HPO** → **Evaluation / ConditionStep** (WAPE) → **Model Registry** | pipeline reproductible avec porte de qualité |
 | ⑤ | Serving | **Endpoint serverless** (temps réel) · **Batch Transform** 16 j → `S3 forecast/` (médiane et P10/P90) · **Model Monitor optionnel** | deux modes de consommation ; surveillance optionnelle |
-| ⑥ | Rapport LLM | **LangChain LCEL + Ollama local** : agrégats, prompt, schéma JSON et validation | brief optionnel ; faits vérifiés et recommandations autorisées, sans agent ni RAG |
+| ⑥ | Agent LLM | **Agent LangGraph** (6 outils en lecture seule) + LLM **Hugging Face Qwen2.5 sur endpoint SageMaker** (Ollama en local) | rapport optionnel et chat ; budget de pas, trace auditable, aucune action d'écriture |
 | ⑦ | Dashboard | **Streamlit** (QuickSight en option « production ») | restitution métier : KPI, historique, prévisions et P10/P90 |
 | ⑧ | MLOps transversal | **EventBridge** → **Step Functions / SageMaker Pipelines**, CloudWatch, versioning S3, tags de coût, teardown | industrialisation et maîtrise du budget |
 
@@ -39,7 +39,8 @@ Model Monitor et QuickSight restent des options de la cible, non démontrées.
    hyperparamètres ; l'étape d'évaluation bloque le pipeline si le WAPE dépasse
    le seuil (`WAPE_THRESHOLD=0.45`). Le HPO exploratoire sur J+1 optimise valid_wape et ne remplace pas automatiquement la référence.
 6. Le modèle actif désigné par le manifeste est déployé sur un endpoint
-   serverless *et* exécuté en Batch Transform quotidien pour produire 16 jours
+   serverless (`make sagemaker-deploy`, interrogé par l'outil `forecast` de
+   l'agent avec `--live-endpoint`) *et* exécuté en Batch Transform quotidien pour produire 16 jours
    de prévisions quantiles dans `S3 forecast/`.
 7. L'**agent LangGraph** (`agent/analyst.py`) alterne un nœud `agent`, où le
    LLM SageMaker choisit l'outil suivant, et un nœud `tools` qui exécute des
@@ -56,8 +57,8 @@ Model Monitor et QuickSight restent des options de la cible, non démontrées.
 | Sujet | Choix | Justification |
 |-------|-------|---------------|
 | Cible | `units[t + h]`, h = 1…16 (direct multi-horizon) | un modèle par horizon évite la propagation d'erreur du récursif |
-| Modèle | LightGBM **global** (catalogue actif), médiane et quantiles | Profil `median_calendar_v1` : objectif quantile alpha 0,5, aligné sur l'erreur absolue ; anciens artefacts L2 compatibles |
-| Baseline | dernière date disponible du même jour de semaine que la cible | obligatoire pour prouver l'apport : **−24,3 % de WAPE** en local |
+| Modèle | LightGBM **global** (catalogue actif), médiane et quantiles | Profil `median_calendar_real_v1` : objectif quantile alpha 0,5 ; P10/P90 calibrés par conformal (CQR) sur la validation ; historique complet du magasin |
+| Baseline | dernière date disponible du même jour de semaine que la cible | obligatoire pour prouver l'apport : Favorita magasin 1, v14 AWS **WAPE 0,1199 contre 0,1446 (−17,1 %)** |
 | Features | lags 1/7/14/21/28/35, rolling 7/14/28, calendrier origine, promo/prix connus, calendrier cible enrichi (fériés, week-end, limites du mois, cycles annuels) | [Contrat versionné commun au train et au serving](median_production.md), sans prix ni promotion futur observé |
 | Anti-fuite | `stock_on_hand` et `stockout` **exclus** ; split **temporel purgé**, dates manquantes inconnues | ce sont des conséquences de la demande (censoring) |
 | Métriques | **WAPE** (principale), RMSE, RMSLE, MAPE (hors zéros), pinball P10/P90 et couverture | WAPE reste défini avec des ventes nulles ; le pinball et la couverture évaluent les quantiles, sans garantir une politique de stock |
@@ -70,12 +71,12 @@ Hyperparamètres de départ (identiques en local et dans le Training Job) :
 
 ## 4. Rapport LLM optionnel
 
-La chaîne LCEL est `agrégations → PromptTemplate → Ollama → validation`.
-Le backend validé est `qwen2.5:3b` local, avec des prévisions AWS lues depuis
-le manifeste. Le JSON impose trois faits vérifiés recopiés et deux recommandations
-différentes choisies dans une liste autorisée. Le texte Markdown validé est sauvegardé
-localement et dans S3. Aucun outil autonome, mémoire conversationnelle ou RAG
-n'intervient ; la prévision fonctionne sans LLM. Les recommandations restent à
+L'agent LangGraph (`agent/analyst.py`) alterne nœud LLM et nœud outils : le LLM
+choisit parmi six outils en lecture seule (synthèse, qualité, incertitude, séries,
+documents, prédiction du modèle SageMaker actif), avec un budget de 7 pas et une
+trace JSON. Sur AWS, le LLM est Qwen2.5-0.5B-Instruct (Hugging Face) sur un endpoint
+SageMaker (`ai_report=true`) ; en local, Ollama. Le rapport est validé puis publié
+sous `reports/runs/`. La prévision fonctionne sans LLM ; les recommandations restent à
 examiner par un responsable métier.
 
 ## 5. Contraintes AWS Learner Lab et plan B
@@ -83,7 +84,7 @@ examiner par un responsable métier.
 | Contrainte | Impact | Plan B intégré |
 |-----------|--------|----------------|
 | MSK non autorisé / coûteux | pas de Kafka managé | Redpanda en Docker en local, **Kafka EC2 + pont Firehose DirectPut** côté AWS |
-| Bedrock souvent inaccessible | pas de Claude | **JumpStart Llama-3** sur SageMaker ou **Ollama** local |
+| Bedrock souvent inaccessible | pas de Claude | **Hugging Face (Qwen2.5) sur SageMaker** ou **Ollama** local |
 | QuickSight absent du lab | pas de BI managée | **Streamlit** (QuickSight documenté comme option production) |
 | `iam:CreateRole` interdit | pas de rôle custom | tout passe par `LabRole` (`SAGEMAKER_ROLE_ARN`) |
 | Crédits limités, credentials ~4 h | risque de coupure | endpoint **serverless**, `scripts/teardown.sh`, `max_runtime_in_seconds` |
@@ -112,7 +113,7 @@ flowchart LR
     D4 --> E2["Batch Transform 16 j"]
     E2 --> E3["S3 forecast/ médiane·P10·P90 + manifeste"]
     E1 -.-> E4["Model Monitor"]
-    E3 --> F1["Rapport LangChain<br/>Ollama local + validation"]
+    E3 --> F1["Agent LangGraph<br/>LLM HF sur SageMaker"]
     F1 --> F3["Weekly brief → S3"]
     E3 -.-> H1["Streamlit dashboard"]
     E3 -.-> H2["QuickSight (option)"]
@@ -138,7 +139,7 @@ Le code ne change pas : seules les variables d'environnement changent.
 | Stockage objet | S3 | **s3mock** (`:9090`) | `S3_ENDPOINT_URL` |
 | ETL | Glue (PySpark) | pandas (`etl/build_curated.py`) | — |
 | Entraînement | SageMaker Training | LightGBM local | — |
-| LLM | Ollama local lisant les prévisions S3 | Ollama | `LLM_PROVIDER` |
+| LLM | Endpoint SageMaker Hugging Face | Ollama | `LLM_PROVIDER` |
 
 Vérifié de bout en bout : 2 000 événements → 4 objets gzip de 500 messages dans
 `s3://retail-forecast-local/raw/sales/ingest_date=…/` (`make e2e`).

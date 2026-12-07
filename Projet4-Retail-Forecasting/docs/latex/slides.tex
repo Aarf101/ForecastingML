@@ -1,0 +1,209 @@
+% Soutenance finale (10 min) — discours : docs/soutenance_10min.md.
+% Chiffres et graphiques générés depuis les preuves par docs/build_latex.py.
+\documentclass[aspectratio=169,10pt]{beamer}
+\usepackage[french]{babel}
+\usepackage{rayon}
+\usepackage{graphicx,tabularx,booktabs}
+\graphicspath{{../../docs/diagrams/}{./}}
+\input{facts}
+\renewcommand{\chartheight}{24mm}
+
+\setbeamersize{text margin left=10mm, text margin right=10mm}
+\setbeamertemplate{navigation symbols}{}
+\setbeamercolor{background canvas}{bg=paper}
+\setbeamercolor{normal text}{fg=ink}
+\setbeamercolor{structure}{fg=signal}
+\setbeamerfont{normal text}{family=\sffamily}
+\setbeamertemplate{itemize item}{\raisebox{.3ex}{\textcolor{signal}{\rule{1.1ex}{1.5pt}}}}
+\setbeamertemplate{itemize subitem}{\textcolor{muted}{\textperiodcentered}}
+
+\setbeamertemplate{frametitle}{%
+  \vskip5.5mm
+  {\headfont\color{signal}\footnotesize\insertframesubtitle}\par\vskip.8mm
+  {\headfont\color{ink}\fontsize{21}{23}\selectfont\insertframetitle}\par}
+
+\setbeamertemplate{footline}{%
+  \hbox to \paperwidth{\hspace{10mm}%
+    {\sffamily\tiny\color{muted}Retail ML Forecasting \textperiodcentered{} Projet 4}\hfill
+    \raisebox{.4ex}{\horizonruler{42mm}{(\insertframenumber-1)/max(1,\inserttotalframenumber-1)}}\hfill
+    {\numfont\scriptsize\color{signal}\insertframenumber}{\sffamily\tiny\color{muted}\,/\,\inserttotalframenumber}%
+    \hspace{10mm}}\vskip3.2mm}
+
+% Ligne icône + titre + texte.
+\newcommand{\iconrow}[4][signal]{%
+  \begin{minipage}{\linewidth}
+    \tikz[baseline=-1mm]\node[circle, fill=#1!13, text=#1, minimum size=8.5mm, inner sep=0]{\normalsize #2};%
+    \hspace{3mm}%
+    \begin{minipage}[c]{.8\linewidth}\raggedright
+      {\headfont\color{ink}\normalsize #3}\\[-.2mm]{\scriptsize\color{muted}#4}
+    \end{minipage}
+  \end{minipage}\par\vskip2mm}
+% Étiquette de colonne.
+\newcommand{\colhead}[2][signal]{{\headfont\color{#1}\footnotesize #2}\par\vskip1mm{\color{rule}\hrule height .5pt}\vskip2.5mm}
+% Puce cochée / limite.
+\newcommand{\proofitem}[2]{\item[\textcolor{band}{\faCheck}] {\color{ink}#1} {\scriptsize\color{muted}#2}}
+\newcommand{\limititem}[2]{\item[\textcolor{signal}{\faMinus}] {\color{ink}#1} {\scriptsize\color{muted}#2}}
+
+\begin{document}
+
+% ---------------------------------------------------------------- Couverture
+{\setbeamercolor{background canvas}{bg=ink}
+\begin{frame}[plain, noframenumbering]
+\begin{tikzpicture}[remember picture, overlay]
+  \node[anchor=north west, inner sep=0, text width=120mm] at ([xshift=12mm,yshift=-12mm]current page.north west) {%
+    {\headfont\color{signal}\small PROJET 4 \textperiodcentered{} SOUTENANCE FINALE}\par\vspace{4mm}
+    {\headfont\color{paper}\fontsize{36}{36}\selectfont Retail ML Forecasting}\par\vspace{3mm}
+    {\lightfont\color{paper!78!ink}\large Prévoir les ventes J+1 à J+16, rayon par rayon,\\avec leur fourchette de risque.}};
+  \node[anchor=south west, inner sep=0] at ([xshift=12mm,yshift=14mm]current page.south west)
+    {\fanmotif[paper]{136mm}{30mm}};
+  \node[anchor=south west, inner sep=0, font=\sffamily\tiny, text=paper!60] at ([xshift=12mm,yshift=6mm]current page.south west)
+    {AWS Academy Learner Lab \textperiodcentered{} données réelles Kaggle Favorita \textperiodcentered{} décembre 2026};
+\end{tikzpicture}
+\end{frame}}
+
+% ---------------------------------------------------------------- 1. Besoin
+\begin{frame}{Anticiper les ventes, rayon par rayon}
+\framesubtitle{01 \textperiodcentered{} LE BESOIN}
+\vskip2mm
+\begin{columns}[T, onlytextwidth]
+\column{.44\textwidth}
+  \colhead{CE QUI COÛTE AUJOURD'HUI}
+  \iconrow{\faBoxOpen}{Rupture de stock}{ventes perdues, clients déçus}
+  \iconrow{\faWarehouse}{Surstock}{trésorerie immobilisée, démarques}
+  \iconrow{\faUserTie}{Réassort à l'expertise}{aucune prévision chiffrée, aucun risque mesuré}
+\column{.50\textwidth}
+  \colhead[band]{CE QUE LIVRE LE PROJET}
+  {\headfont\color{ink}\fontsize{15}{18}\selectfont Une prévision J+1 à J+16 par magasin et famille,
+   \textcolor{signal}{avec sa fourchette P10/P90.}}\par\vskip3mm
+  {\small\color{inksoft}La médiane sert à décider, la bande à mesurer le risque.
+   L'outil ne passe aucune commande : il éclaire une décision humaine.}\par\vskip3.5mm
+  {\scriptsize\color{muted}\faTruck\ approvisionnement \quad \faStore\ chef de rayon \quad \faChartLine\ direction}
+\end{columns}
+\vfill
+\setlength{\kpiwidth}{31mm}\renewcommand{\kpisize}{17pt}%
+\kpi{\factGain}{WAPE vs baseline}\hfill
+\kpi[prior]{\factWins/16}{horizons gagnés}\hfill
+\kpi[band]{\factSeries}{séries réelles Favorita}\hfill
+\kpi[baseline]{\factRows}{prévisions par lot}
+\vskip2mm
+\end{frame}
+
+% ---------------------------------------------------------------- 2. Architecture
+\begin{frame}{Huit étapes, du CSV au dashboard}
+\framesubtitle{02 \textperiodcentered{} ARCHITECTURE AWS}
+\vskip1mm
+\centering
+\tikz\node[fill=white, rounded corners=3pt, draw=rule, inner sep=1.5mm]{\includegraphics[height=51mm]{architecture.png}};
+\par\vskip1.2mm
+{\tiny\color{muted}Step Functions orchestre deux parcours \textperiodcentered{} mensuel : entraînement
+\textperiodcentered{} quotidien : inférence \textperiodcentered{} EventBridge planifie (règles désactivées pour le crédit)
+\textperiodcentered{} CloudWatch journalise et alerte}
+\end{frame}
+
+% ---------------------------------------------------------------- 3. Données
+\begin{frame}{Des ventes réelles, un protocole sans fuite}
+\framesubtitle{03 \textperiodcentered{} DONNÉES ET VALIDATION}
+\vskip1mm
+\begin{columns}[T, onlytextwidth]
+\column{.38\textwidth}
+  \colhead{KAGGLE FAVORITA \textperiodcentered{} ÉQUATEUR}
+  {\numfont\color{ink}\fontsize{21}{21}\selectfont \factDataRows}\par
+  {\scriptsize\color{muted}lignes journalières : magasin \factStore{} \ensuremath{\times} \factSeries{} familles, \factStartYear--\factEndYear}\par\vskip2.5mm
+  {\scriptsize\color{inksoft}Même code pour les 54 magasins.}\par\vskip2mm
+  \colhead[band]{FEATURES CONNUES À L'ORIGINE}
+  \chip{lags 1/7/14/21/28/35}\,\chip{moyennes 7/14/28}\par\vskip1mm
+  \chip{promotion du jour}\,\chip{calendrier origine + cible}
+\column{.58\textwidth}
+  \colhead[prior]{LE VRAI LEVIER : L'HISTORIQUE}
+  {\renewcommand{\chartheight}{19mm}\input{chart_history}}
+\end{columns}
+\vfill
+\centering\resizebox{.74\textwidth}{!}{\splittimeline[0]}
+\vskip3.5mm
+\end{frame}
+
+% ---------------------------------------------------------------- 4. Modèle et agent
+\begin{frame}{Des intervalles calibrés, un agent qui ne fait que lire}
+\framesubtitle{04 \textperiodcentered{} MODÈLE, AGENT ET SERVICES}
+\vskip1mm
+\begin{columns}[T, onlytextwidth]
+\column{.40\textwidth}
+  \colhead{48 BOOSTERS LIGHTGBM}
+  \boostergrid\par\vskip2.5mm
+  {\scriptsize\color{inksoft}
+  \begin{itemize}\setlength{\itemsep}{.6mm}
+    \item un modèle par horizon : pas d'erreur cumulée
+    \item P50 en régression quantile (cohérent avec le WAPE)
+    \item P10/P90 recalibrés par CQR
+  \end{itemize}}
+\column{.56\textwidth}
+  \colhead[band]{AGENT LANGGRAPH BORNÉ}
+  \resizebox{\linewidth}{!}{\agentdiagram}
+\end{columns}
+\vfill
+\vskip2mm{\colhead[muted]{SERVICES}}\vskip-1mm
+\chip{S3}\,\chip{Glue}\,\chip{Kafka EC2 + Firehose}\,\chip[signal]{SageMaker Pipelines \textperiodcentered{} Registry \textperiodcentered{} Batch \textperiodcentered{} Endpoint}\par\vskip1mm
+\chip{Step Functions}\,\chip{EventBridge}\,\chip{CloudWatch}\,\chip{Athena}\,\chip{Streamlit}
+\vskip3mm
+\end{frame}
+
+% ---------------------------------------------------------------- 5. Résultats
+\begin{frame}{Meilleur que la baseline, horizon par horizon}
+\framesubtitle{05 \textperiodcentered{} RÉSULTATS VÉRIFIÉS DANS LE LEARNER LAB}
+\vskip1mm
+\setlength{\kpiwidth}{31mm}\renewcommand{\kpisize}{17pt}%
+\kpi{\factWape}{WAPE v\factV{} (base \factBase)}\hfill
+\kpi{\factGain}{gain, \factWins/16 horizons}\hfill
+\kpi[band]{\factOldCov{} \ensuremath{\rightarrow} \factCov}{couverture P10/P90 (80\,\%)}\hfill
+\kpi[prior]{\factBtWon/\factBtFolds}{plis de backtest gagnés}
+\vskip2mm\renewcommand{\chartheight}{21mm}
+\begin{columns}[T, onlytextwidth]
+\column{.54\textwidth}
+  {\scriptsize\color{inksoft}WAPE test par horizon}\par\vskip.5mm
+  \input{chart_horizon}
+\column{.42\textwidth}
+  {\scriptsize\color{inksoft}Backtest : 6 fenêtres de 28 jours}\par\vskip.5mm
+  \input{chart_backtest}
+\end{columns}
+\end{frame}
+
+% ---------------------------------------------------------------- 6. Conclusion
+\begin{frame}{Ce qui est prouvé, ce qui reste à faire}
+\framesubtitle{06 \textperiodcentered{} LIMITES ET CONCLUSION}
+\vskip2mm
+\begin{columns}[T, onlytextwidth]
+\column{.5\textwidth}
+  \colhead[band]{PREUVES CONSERVÉES}
+  \begin{itemize}\setlength{\itemsep}{1.2mm}\small
+    \proofitem{Entraînement et inférence Step Functions réussis}{5 déc., \factTrainMin{} et \factInferMin{} min}
+    \proofitem{Évaluation indépendante et seuil de qualité}{avant toute publication}
+    \proofitem{Backtest \factBtWon/\factBtFolds{} plis gagnés}{gain \factBtGainMin{} à \factBtGainMax}
+    \proofitem{Agent servi par l'endpoint du modèle actif}{6 déc., trace JSON}
+    \proofitem{Dashboard vérifié dans le navigateur}{6 déc., lot v\factV}
+    \proofitem{\factTests{} tests hors ligne}{CI GitHub Actions}
+  \end{itemize}
+\column{.44\textwidth}
+  \colhead{LIMITES ASSUMÉES}
+  \begin{itemize}\setlength{\itemsep}{1.2mm}\small
+    \limititem{Un seul magasin}{budget du lab}
+    \limititem{Jours fériés non fournis}{au modèle}
+    \limititem{Ventes observées}{pas la demande perdue}
+    \limititem{Couverture moyenne}{pas une garantie par série}
+    \limititem{Petit LLM, pas de Model Monitor}{rapport court et vérifié}
+  \end{itemize}
+  \vskip5mm
+  {\headfont\color{signal}\fontsize{20}{22}\selectfont Merci. Questions\,?}
+\end{columns}
+\end{frame}
+
+% ---------------------------------------------------------------- Annexe : démo de secours
+\begin{frame}{Démo de secours : le dashboard du lot actif}
+\framesubtitle{ANNEXE \textperiodcentered{} SI LE LAB N'EST PAS DISPONIBLE}
+\vskip1mm
+\centering
+\tikz\node[fill=ink, rounded corners=3pt, inner sep=1.2mm]{\includegraphics[height=52mm]{dashboard_crop.png}};
+\par\vskip1mm
+{\tiny\color{muted}Capture du notebook SageMaker, 6 décembre 2026 : modèle v\factV, 33 séries, 16 dates cibles ; WAPE 12,0\,\% contre 14,5\,\%.}
+\end{frame}
+
+\end{document}

@@ -283,7 +283,7 @@ def _wait_command(ssm, cmd, instance_id, timeout, label):
         try:
             res = ssm.get_command_invocation(CommandId=cmd, InstanceId=instance_id)
         except ssm.exceptions.InvocationDoesNotExist:
-            time.sleep(5)
+            time.sleep(1.5)
             continue
         if res["Status"] in ("Success", "Failed", "Cancelled", "TimedOut"):
             out = (res.get("StandardOutputContent") or "").strip()
@@ -296,7 +296,7 @@ def _wait_command(ssm, cmd, instance_id, timeout, label):
         if elapsed - last_print >= 20:
             last_print = elapsed
             print(f"[ssm] {label} en cours… {int(elapsed)}s", flush=True)
-        time.sleep(5)
+        time.sleep(1.5)
     raise RuntimeError("commande SSM toujours en cours après le délai imparti")
 
 
