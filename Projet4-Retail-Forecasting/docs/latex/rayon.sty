@@ -1,0 +1,158 @@
+% Identité visuelle « Rayon » du projet 4, partagée par le rapport et les slides.
+% Compilation : LuaLaTeX (axes de la police variable Bahnschrift), via docs/build_latex.py.
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{rayon}[2026/12/06 Identite visuelle Projet 4]
+
+\RequirePackage{fontspec}
+\RequirePackage{amssymb}
+\RequirePackage{xcolor}
+\RequirePackage{tikz}
+\usetikzlibrary{calc,positioning,arrows.meta,patterns,shapes.misc}
+\RequirePackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\RequirePackage{fontawesome5}
+
+% --- Couleurs -------------------------------------------------------------
+% Papier chaud, encre marine ; vermillon = modèle actif et accent ;
+% bleu = ancien modèle ; gris tireté = baseline (palette validée, voir build_latex.py).
+\definecolor{paper}{HTML}{F5F1EA}
+\definecolor{card}{HTML}{FFFDF9}
+\definecolor{ink}{HTML}{14213D}
+\definecolor{inksoft}{HTML}{3B4660}
+\definecolor{signal}{HTML}{D9482B}
+\definecolor{prior}{HTML}{3D63B8}
+\definecolor{baseline}{HTML}{8A8F98}
+\definecolor{band}{HTML}{2A9D8F}
+\definecolor{bandlight}{HTML}{CFE8E4}
+\definecolor{mustard}{HTML}{F2C14E}
+\definecolor{muted}{HTML}{6B7280}
+\definecolor{rule}{HTML}{DCD4C6}
+
+% --- Polices --------------------------------------------------------------
+% Titres et chiffres : Bahnschrift (DIN condensé) ; texte : Lato (slides)
+% ou Palatino (rapport, choisi par le document). Replis si absentes.
+\IfFontExistsTF{Bahnschrift}{%
+  \newfontfamily\headfont{Bahnschrift}[Renderer=HarfBuzz,RawFeature={axis={wght=600,wdth=75}},
+    BoldFont=Bahnschrift,BoldFeatures={RawFeature={axis={wght=700,wdth=75}}}]
+  \newfontfamily\numfont{Bahnschrift}[Renderer=HarfBuzz,RawFeature={axis={wght=650,wdth=88}}]
+  \newfontfamily\lightfont{Bahnschrift}[Renderer=HarfBuzz,RawFeature={axis={wght=300,wdth=100}}]
+}{%
+  \newfontfamily\headfont{Lato Black}
+  \newfontfamily\numfont{Lato Black}
+  \newfontfamily\lightfont{Lato Light}
+}
+\IfFontExistsTF{Lato}{\setsansfont{Lato}}{}
+\IfFontExistsTF{DejaVu Sans Mono}{\setmonofont{DejaVu Sans Mono}[Scale=0.84]}{}
+
+% --- Graphiques pgfplots ---------------------------------------------------
+\pgfplotsset{
+  rayonchart/.style={
+    axis lines*=left, axis line style={rule, line width=.6pt},
+    tick style={draw=none}, ymajorgrids, grid style={rule!70, line width=.4pt},
+    tick label style={font=\sffamily\scriptsize, text=muted},
+    label style={font=\sffamily\scriptsize, text=muted},
+    every axis plot/.append style={line join=round, line cap=round},
+    clip=false, scaled y ticks=false,
+    /pgf/number format/use comma, /pgf/number format/1000 sep={\,},
+    /pgf/number format/assume math mode=true,
+  },
+}
+
+\newcommand{\chartheight}{34mm}
+
+% --- Motifs ---------------------------------------------------------------
+% \fanmotif[couleur historique]{largeur}{hauteur} : illustration (non mesurée)
+% d'un historique puis d'une prévision médiane dans sa bande P10/P90.
+\newcommand{\fanmotif}[3][ink]{%
+  \begin{tikzpicture}[x=#2/16.4, y=#3/3]
+    \def\serie##1{1.45+0.32*sin(##1*257)+0.16*sin(##1*61)+0.05*##1}
+    \fill[band, opacity=.30] (10,{\serie{10}})
+      -- plot[domain=10:16,samples=40] (\x,{\serie{\x}+0.13*(\x-10)})
+      -- plot[domain=16:10,samples=40] (\x,{\serie{\x}-0.13*(\x-10)}) -- cycle;
+    \fill[band, opacity=.30] (10,{\serie{10}})
+      -- plot[domain=10:16,samples=40] (\x,{\serie{\x}+0.06*(\x-10)})
+      -- plot[domain=16:10,samples=40] (\x,{\serie{\x}-0.06*(\x-10)}) -- cycle;
+    \draw[#1, line width=1pt] plot[domain=0:10,samples=160] (\x,{\serie{\x}});
+    \draw[signal, line width=1.4pt] plot[domain=10:16,samples=60] (\x,{\serie{\x}});
+    \draw[#1, opacity=.45, dash pattern=on 2pt off 2pt] (10,0.05) -- (10,2.95);
+    \fill[signal] (10,{\serie{10}}) circle (1.6pt);
+  \end{tikzpicture}}
+
+% \horizonruler{largeur}{position 0..1} : règle J+1…J+16, repère vermillon.
+\newcommand{\horizonruler}[2]{%
+  \begin{tikzpicture}[x=#1/15]
+    \draw[rule, line width=.6pt] (0,0) -- (15,0);
+    \foreach \i in {0,...,15}{\draw[rule, line width=.6pt] (\i,0) -- (\i,{ifthenelse(mod(\i,7)==0,0.09,0.05)});}
+    \fill[signal] ({15*#2},0) circle (1.3pt);
+  \end{tikzpicture}}
+
+% \kpi[couleur]{valeur}{libellé} : tuile chiffre clé (largeur \kpiwidth).
+\newlength{\kpiwidth}\setlength{\kpiwidth}{38mm}
+\newcommand{\kpisize}{24pt}
+\newcommand{\kpi}[3][signal]{%
+  \begin{minipage}[t]{\kpiwidth}\raggedright
+    {\color{#1}\rule{9mm}{1.8pt}}\par\vspace{1.6mm}
+    {\numfont\color{ink}\fontsize{\kpisize}{\kpisize}\selectfont #2}\par\vspace{1.2mm}
+    {\sffamily\footnotesize\color{muted}#3}
+  \end{minipage}}
+
+% \tag{texte} : étiquette arrondie.
+\newcommand{\chip}[2][ink]{\tikz[baseline=(c.base)]\node[c,draw=#1!35,fill=card,rounded corners=2pt,
+  inner xsep=3pt,inner ysep=1.6pt,font=\sffamily\scriptsize,text=#1](c){#2};}
+\tikzset{c/.style={}}
+
+% \splittimeline : découpage temporel purgé (schéma, pas à l'échelle).
+\newcommand{\splittimeline}[1][1]{%
+  \begin{tikzpicture}[x=1mm,y=1mm, font=\sffamily\scriptsize]
+    \fill[inksoft!85] (0,0) rectangle (78,6);
+    \node[text=paper, anchor=west] at (2,3) {entraînement \textperiodcentered{} 2013 \ensuremath{\rightarrow} 2017};
+    \fill[pattern=north east lines, pattern color=muted] (79,0) rectangle (84,6);
+    \fill[band] (85,0) rectangle (105,6);
+    \fill[pattern=north east lines, pattern color=muted] (106,0) rectangle (111,6);
+    \fill[signal] (112,0) rectangle (124,6);
+    \node[text=muted, below] at (81.5,-.3) {purge};
+    \node[text=muted, below] at (108.5,-.3) {purge};
+    \node[text=white] at (95,3) {validation};
+    \node[text=white] at (118,3) {test};
+    \node[text=ink, above] at (95,6.4) {56 origines};
+    \node[text=ink, above] at (118,6.4) {28 origines};
+    \ifnum#1=1 \node[text=muted, anchor=west] at (0,-6) {aucune cible J+16 ne franchit une frontière \textperiodcentered{} schéma non à l'échelle};\fi
+  \end{tikzpicture}}
+
+% \boostergrid : 16 horizons x 3 quantiles = 48 boosters LightGBM.
+\newcommand{\boostergrid}{%
+  \begin{tikzpicture}[x=4.1mm,y=4.1mm, font=\sffamily\scriptsize]
+    \foreach \h in {1,...,16}{
+      \fill[bandlight, rounded corners=.6pt] (\h-1,2) rectangle ++(.82,.82);
+      \fill[signal, rounded corners=.6pt] (\h-1,1) rectangle ++(.82,.82);
+      \fill[bandlight, rounded corners=.6pt] (\h-1,0) rectangle ++(.82,.82);
+    }
+    \foreach \h in {1,4,8,12,16}{\node[text=muted, below] at (\h-.59,0) {J+\h};}
+    \node[text=ink, anchor=east] at (-.3,2.41) {P90};
+    \node[text=ink, anchor=east, font=\sffamily\scriptsize\bfseries] at (-.3,1.41) {P50};
+    \node[text=ink, anchor=east] at (-.3,.41) {P10};
+  \end{tikzpicture}}
+
+% \agentdiagram : graphe LangGraph borné agent <-> outils, lecture seule.
+\newcommand{\agentdiagram}{%
+  \begin{tikzpicture}[font=\sffamily\scriptsize, node distance=4mm,
+      box/.style={rounded corners=3pt, align=center, inner sep=4pt, line width=.7pt},
+      flow/.style={-{Latex[length=2mm]}, line width=.7pt, color=inksoft}]
+    \node[box, draw=rule, fill=card, text=ink] (q) {Question\\\textcolor{muted}{dashboard ou rapport}};
+    \node[box, fill=ink, text=paper, right=7mm of q, minimum height=13mm, text width=21mm] (llm)
+      {\textbf{LLM}\\Qwen2.5-0.5B\\\textcolor{paper!70}{SageMaker HF}};
+    \node[box, draw=band, fill=bandlight!45, text=ink, right=16mm of llm, text width=31mm] (tools)
+      {\textbf{6 outils en lecture seule}\\[1pt]volumes \textperiodcentered{} qualité \textperiodcentered{} P10/P90\\
+       séries \textperiodcentered{} documents \textperiodcentered{} \textcolor{signal}{\textbf{prévision}}};
+    \node[box, draw=signal, fill=card, text=ink, below=6mm of tools, text width=31mm] (ep)
+      {Endpoint serverless\\modèle actif \textcolor{muted}{(repli : lot Batch)}};
+    \node[box, draw=rule, fill=card, text=ink, below=6mm of llm, text width=21mm] (out)
+      {Réponse chiffrée\\+ trace JSON};
+    \draw[flow] (q) -- (llm);
+    \draw[flow] ([yshift=2mm]llm.east) -- node[above, text=muted]{appel} ([yshift=2mm]tools.west);
+    \draw[flow] ([yshift=-2mm]tools.west) -- node[below, text=muted]{observation} ([yshift=-2mm]llm.east);
+    \draw[flow, color=signal] (tools.south) -- (ep.north);
+    \draw[flow] (llm) -- (out);
+    \node[box, fill=mustard!35, text=ink, inner sep=2.5pt, anchor=south] at ([yshift=1.5mm]llm.north) {\textbf{\ensuremath{\leq} 7 pas}};
+  \end{tikzpicture}}
+\endinput

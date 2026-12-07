@@ -32,3 +32,6 @@ reports/chronos2_pilot*.json
 
 # Captures des exécutions réelles, non versionnées
 output/presentation_replay/
+
+# Build LaTeX intermédiaire (docs/build_latex.py) ; seuls les PDF de output/pdf sont versionnés.
+output/latex/

@@ -1,50 +1,44 @@
 # Vidéo de démonstration — 2 minutes
 
-Rendu n°5 du PDF. Contrainte : **120 secondes**, une seule prise si possible.
-Tout est enregistré à l'écran (OBS ou `ffmpeg`), sans voix off improvisée : lire
-ce texte, il est calibré pour tenir dans le temps.
+Rendu n°5 du PDF : `output/video/demo_projet4.mp4` (120 s, 1440×810, sans son,
+légendes à l'écran). Enregistrée le 7 décembre 2026 sur le lot actif v14
+(Favorita magasin 1, 33 familles, origine 15 août 2017).
 
-Préparation (à faire **avant** d'appuyer sur Record) :
+| Temps | Contenu |
+|---|---|
+| 0:00–0:06 | Couverture des slides |
+| 0:06–0:15 | Architecture : CSV ou Kafka EC2 → Firehose → Glue → SageMaker Pipeline → Batch Transform → S3 → dashboard |
+| 0:15–0:42 | Dashboard : lot actif v14, KPI, WAPE 12,0 % contre 14,5 % pour la baseline, 16 horizons |
+| 0:42–1:08 | Série DAIRY : zoom sur J+1…J+16 et bande P10/P90 calibrée (78,6 % mesuré) |
+| 1:08–1:22 | Top 10 des familles et séries à surveiller |
+| 1:22–1:48 | Agent : question « le modèle fait-il mieux que la baseline ? », réponse chiffrée et sources |
+| 1:48–2:00 | Slide résultats : WAPE par horizon et backtest 6/6 |
 
-```bash
-# 1. Notifications coupées, onglets fermés, zoom navigateur à 110 %
-# 2. Repo prêt : terminal dans /home/aarf101/projaws
-make test                       # doit réussir
-# 3. Dashboard accessible (notebook démarré + streamlit lancé)
-# 4. Contexte AWS valide : AWS_PROFILE=lab aws sts get-caller-identity
-```
+Montage honnête : l'attente de l'endpoint LLM serverless (environ une minute de
+démarrage à froid) est coupée et signalée à l'écran. Rien d'autre n'est accéléré.
+Le dashboard tourne en local (`python -m streamlit run`) et lit le même S3 que le
+notebook ; le nom du bucket et le numéro de compte sont masqués dans le navigateur
+pendant l'enregistrement.
 
-| # | Temps | Écran | Ce qu'on dit |
-|---|---|---|---|
-| 1 | 0:00–0:10 | Slide titre | « Projet 4 : prévision de la demande J+1 à J+28 par magasin et par article, sur AWS. » |
-| 2 | 0:10–0:25 | Terminal → `make test` | « 48 tests, aucun service externe. La donnée vient d'un générateur : 876 000 lignes, 1 200 séries, deux ans. » |
-| 3 | 0:25–0:45 | S3 console → `raw/`, `curated/` | « Le lac de données : le brut, puis le même contenu nettoyé en Parquet — dédupliqué sur magasin, article, date. » |
-| 4 | 0:45–1:05 | SageMaker → Training jobs → job `Completed` | « Un job d'entraînement LightGBM, un modèle par horizon. WAPE 0,43 contre 0,57 pour la baseline saisonnière : 24 % de mieux. » |
-| 5 | 1:05–1:20 | Model registry → v1/v2/v3 | « Le registre bloque la publication si le WAPE dépasse le seuil : la v1 est restée en attente, la v3 est approuvée. » |
-| 6 | 1:20–1:40 | Athena → résultat de la requête KPI | « Les prévisions et l'historique sont interrogeables en SQL directement sur S3, sans base de données. » |
-| 7 | 1:40–1:55 | Dashboard Streamlit (URL visible) | « Le dashboard lit S3 : prévu contre réalisé, les articles à risque, et le brief hebdomadaire rédigé par le LLM. » |
-| 8 | 1:55–2:00 | Diapo « coût maîtrisé » | « Coût total de la démonstration : moins de 40 centimes. » |
+L'ancienne vidéo (parcours synthétique v7, WAPE 42 %) est archivée sous
+`output/video/archive/` et ne décrit pas le modèle actuel.
 
-## Règles de tournage
+## Refaire la vidéo
 
-1. **Pas de commande longue en direct.** Les jobs prennent 3 à 10 minutes :
-   montrer la page de résultat, pas l'exécution. Sauf `make test` (1 s), qui est
-   la seule commande à lancer devant la caméra.
-2. **Le numéro de version du modèle doit être lisible** : `v3` apparaît dans
-   `forecast/` et dans le registre — c'est ce qui prouve la traçabilité.
-3. **Si un endpoint LLM apparaît**, préciser « Bedrock n'est pas activé dans le
-   lab, le modèle tourne sur un endpoint Hugging Face de SageMaker ».
-4. **Couper le Wi-Fi n'est pas une option** : le dashboard lit S3 en direct.
-
-## Ce qu'il ne faut PAS montrer
-
-- Le `s3mock` local et Redpanda : ils servent au développement, pas à la démo
-  finale (le jury verrait surtout qu'ils ne sont pas sur AWS).
-- Les échecs des deux premiers Transform Jobs — ils sont excellents à l'oral,
-  mais 2 minutes ne suffisent pas pour les expliquer.
-
-## Après l'enregistrement
+Prérequis : identifiants du lab valides, manifeste actif dans S3, endpoint
+`retail-llm-hf` existant, Google Chrome, `ffmpeg` et `pdftoppm`. Playwright est
+installé dans un venv séparé, pas dans le projet.
 
 ```bash
-ffprobe -v error -show_entries format=duration -of csv=p=0 demo.mp4   # ≈120 s
+W=/tmp/demo && mkdir -p $W
+python3 -m venv $W/pw && $W/pw/bin/pip install playwright
+.venv/bin/python docs/video_tools/make_mask.py $W/mask.js      # contient les identifiants : hors dépôt
+.venv/bin/python -m streamlit run dashboards/streamlit/app.py --server.headless true --server.port 8599 &
+$W/pw/bin/python docs/video_tools/record_demo.py $W/frames $W/mask.js
+pdftoppm -png -scale-to-x 1440 -scale-to-y 810 output/pdf/slides.pdf $W/s && mkdir -p $W/stills && mv $W/s-*.png $W/stills/
+$W/pw/bin/python docs/video_tools/assemble_demo.py $W/frames $W/stills output/video/demo_projet4.mp4
 ```
+
+Poser une première question au chat avant l'enregistrement pour réveiller
+l'endpoint. Vérifier ensuite quelques images (`ffmpeg -ss 30 -i … -frames:v 1`)
+: aucun identifiant AWS ni URL de connexion ne doit apparaître.

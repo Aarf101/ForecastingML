@@ -127,9 +127,14 @@ diagram:
 	$(PY) docs/diagrams/architecture_simple.py
 	$(PY) docs/diagrams/architecture_medium.py
 	$(PY) docs/diagrams/architecture_split.py
+# Slides et rapport : LuaLaTeX + latexmk (TeX Live ou TinyTeX) ; anciennes versions pptx/reportlab conservées.
 slides:
-	$(PY) docs/build_slides.py
+	$(PY) docs/build_latex.py slides
 report-final:
+	$(PY) docs/build_latex.py report
+slides-pptx:
+	$(PY) docs/build_slides.py
+report-final-reportlab:
 	$(PY) docs/build_final_report.py
 
 # Les rapports, preuves et données ne sont jamais effacés par clean.

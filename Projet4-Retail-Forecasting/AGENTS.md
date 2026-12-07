@@ -21,7 +21,7 @@ les fichiers ; n'ouvrir ensuite que ceux qui concernent la tâche.
 | `python -m infra.sagemaker.backtest` | backtest local à origines glissantes (preuve docs/evidence/backtest_*.json) |
 | `make sagemaker-deploy[-invoke\|-down]` | endpoint serverless du modèle actif ; `brief --live-endpoint` le fait interroger par l'agent |
 | `make test` | tests hors ligne ; installer .[dev,llm] |
-| `make diagram` / `make slides` / `make report-final` | livrables, installer .[docs] |
+| `make diagram` / `make slides` / `make report-final` | livrables, installer .[docs] ; slides et rapport en LuaLaTeX (`docs/build_latex.py`, thème `docs/latex/rayon.sty`) |
 | `make up/down`, `produce/consume`, `e2e`, `etl`, `data`, `train-quick` | développement local uniquement |
 
 Utiliser **`.venv/bin/python`**, jamais le Python système pour le code du projet.

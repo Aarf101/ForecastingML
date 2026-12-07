@@ -96,8 +96,8 @@ def sections(ev):
             f"Les données sont réelles : le fichier train.csv du concours Kaggle « Store Sales – Time Series "
             f"Forecasting » (Corporación Favorita, Équateur). Pour tenir dans le budget du Learner Lab, le parcours "
             f"utilise le magasin {data['store']} et ses {data['series']} familles, du {data['start']} au "
-            f"{data['end']}, soit {data['rows']:,} lignes (date, magasin, famille, ventes, nombre d'articles en "
-            f"promotion). Le même code accepte les 54 magasins : seul le coût change.".replace(',', ' '),
+            f"{data['end']}, soit {f"{data['rows']:,}".replace(',', ' ')} lignes (date, magasin, famille, ventes, nombre d'articles en "
+            f"promotion). Le même code accepte les 54 magasins : seul le coût change.",
             "Le parcours mensuel (Step Functions retail-csv-training) importe le CSV déposé sous uploads/ avec "
             "Glue, rejoue le dernier jour observé dans Kafka sur EC2, le relaie par Firehose vers S3 et vérifie "
             "la livraison avant de lancer l'ETL Glue. SageMaker Pipelines calcule alors les features, entraîne, "
@@ -217,6 +217,15 @@ def sections(ev):
     ]
 
 
+def write_markdown(ev):
+    """Version Markdown du rapport (docs/rapport_final.md), même texte que les PDF."""
+    body, _ = sections(ev)
+    markdown = f"# Rapport final - Retail ML Forecasting\n\nValidation AWS du {ev['date']} (Favorita).\n\n"
+    for title, paragraphs in body:
+        markdown += '## ' + title + '\n\n' + '\n\n'.join(paragraphs) + '\n\n'
+    (ROOT / 'docs/rapport_final.md').write_text(markdown.rstrip() + '\n', encoding='utf-8')
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--evidence', type=Path, default=EVIDENCE)
@@ -290,10 +299,7 @@ def main(argv=None):
                             topMargin=18 * mm, bottomMargin=22 * mm,
                             title='Projet 4 - Retail ML Forecasting', author='Projet 4')
     doc.build(story, onFirstPage=page, onLaterPages=page)
-    markdown = f"# Rapport final - Retail ML Forecasting\n\nValidation AWS du {ev['date']} (Favorita).\n\n"
-    for title, paragraphs in body:
-        markdown += '## ' + title + '\n\n' + '\n\n'.join(paragraphs) + '\n\n'
-    (ROOT / 'docs/rapport_final.md').write_text(markdown.rstrip() + '\n', encoding='utf-8')
+    write_markdown(ev)
     print(args.out)
 
 

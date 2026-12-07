@@ -6,7 +6,7 @@ Validation AWS du 2026-12-05 (Favorita).
 
 Un responsable des achats doit savoir, chaque matin, combien chaque rayon d'un magasin va vendre dans les 16 prochains jours, avec une fourchette de risque. L'application prévoit les ventes observées de J+1 à J+16 par couple (magasin, famille de produits) et fournit une médiane P50 et une bande P10/P90. Elle ne passe aucune commande : elle éclaire une décision humaine.
 
-Les données sont réelles : le fichier train.csv du concours Kaggle « Store Sales – Time Series Forecasting » (Corporación Favorita  Équateur). Pour tenir dans le budget du Learner Lab  le parcours utilise le magasin 1 et ses 33 familles  du 2013-01-01 au 2017-08-14  soit 55 539 lignes (date  magasin  famille  ventes  nombre d'articles en promotion). Le même code accepte les 54 magasins : seul le coût change.
+Les données sont réelles : le fichier train.csv du concours Kaggle « Store Sales – Time Series Forecasting » (Corporación Favorita, Équateur). Pour tenir dans le budget du Learner Lab, le parcours utilise le magasin 1 et ses 33 familles, du 2013-01-01 au 2017-08-14, soit 55 539 lignes (date, magasin, famille, ventes, nombre d'articles en promotion). Le même code accepte les 54 magasins : seul le coût change.
 
 Le parcours mensuel (Step Functions retail-csv-training) importe le CSV déposé sous uploads/ avec Glue, rejoue le dernier jour observé dans Kafka sur EC2, le relaie par Firehose vers S3 et vérifie la livraison avant de lancer l'ETL Glue. SageMaker Pipelines calcule alors les features, entraîne, évalue indépendamment, applique le seuil de qualité, inscrit le modèle au registre puis valide un Batch Transform candidat avant de publier le manifeste actif.
 
@@ -58,6 +58,6 @@ Le modèle de langage est Qwen2.5-0.5B-Instruct servi par le conteneur Hugging F
 
 Le dashboard Streamlit, hébergé sur le notebook SageMaker, lit le manifeste actif : prévu vs réalisé, bande P10/P90, signaux de dérive, liste des risques de rupture, KPI Athena, version du modèle, et un chat qui interroge l'agent sur le lot affiché. Vérifié dans un navigateur le 6 décembre 2026 sur le lot v14 (capture docs/evidence/dashboard_2026-12-06.png).
 
-Reproduction : make setup, make aws-workflows-up, dépôt du CSV sous uploads/, puis exécution de retail-csv-training et retail-csv-inference depuis la console. La suite de 356 tests tourne sans AWS, Docker ni Kafka réels.
+Reproduction : make setup, make aws-workflows-up, dépôt du CSV sous uploads/, puis exécution de retail-csv-training et retail-csv-inference depuis la console. La suite de 366 tests tourne sans AWS, Docker ni Kafka réels.
 
 Limites : un seul magasin pour le budget ; la cible est la vente observée, pas la demande perdue pendant les ruptures ; les jours fériés équatoriens ne sont pas encore fournis au modèle ; Model Monitor n'est pas déployé ; le petit LLM impose un rapport court et vérifié. Après la démonstration, il faut arrêter l'instance EC2 Kafka, le notebook et tout endpoint.
